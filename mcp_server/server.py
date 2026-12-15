@@ -20,6 +20,7 @@ from rwforge.logs import analyze_log
 from rwforge.project import new_project
 from rwforge.util import read_json
 from rwforge.validator import validate_workspace
+from rwforge.versions import SUPPORTED_VERSIONS
 
 
 def schema(properties: dict[str, Any], required: list[str] | None = None) -> dict[str, Any]:
@@ -30,12 +31,12 @@ def schema(properties: dict[str, Any], required: list[str] | None = None) -> dic
 
 
 TOOLS = [
-    {"name": "rw_doctor", "description": "Detect RimWorld 1.6/1.7, DLCs, Managed assemblies, Mods folder, Player.log and harmony.log.txt.", "inputSchema": schema({"game": {"type": "string"}})},
-    {"name": "rw_capabilities", "description": "Return honest implemented/unsupported capability matrix and evidence tiers.", "inputSchema": schema({})},
-    {"name": "rw_index", "description": "Build a searchable Def index from Core + installed DLC, honoring 1.6/1.7 version folders and LoadFolders.xml. By default auto-discovers mods: game Mods folder plus every Steam library Workshop root.", "inputSchema": schema({"game": {"type": "string"}, "mods_root": {"type": "string"}, "output": {"type": "string"}, "version": {"type": "string", "enum": ["1.6", "1.7"]}})},
+    {"name": "rw_doctor", "description": "Forge health (ok) plus RimWorld 1.6/1.7 detection: DLCs, Managed assemblies, Mods folder, Player.log, harmony.log.txt. A missing game is a warning with next steps, not a failure.", "inputSchema": schema({"game": {"type": "string"}})},
+    {"name": "rw_capabilities", "description": "Return honest implemented/unsupported capability matrix, docs_root and evidence tiers.", "inputSchema": schema({})},
+    {"name": "rw_index", "description": "Build a searchable Def index from Core + installed DLC, honoring 1.6/1.7 version folders and LoadFolders.xml. By default auto-discovers mods: game Mods folder plus every Steam library Workshop root; mods_root (one path or a list) replaces that.", "inputSchema": schema({"game": {"type": "string"}, "mods_root": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}, "output": {"type": "string"}, "version": {"type": "string", "enum": list(SUPPORTED_VERSIONS)}})},
     {"name": "rw_def_search", "description": "Search the indexed vanilla/DLC Def corpus before inventing XML.", "inputSchema": schema({"query": {"type": "string"}, "def_type": {"type": "string"}, "index": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}, ["query"])},
     {"name": "rw_def_inspect", "description": "Inspect one indexed Def and return its source plus raw XML when available.", "inputSchema": schema({"def_name": {"type": "string"}, "index": {"type": "string"}}, ["def_name"])},
-    {"name": "rw_project_new", "description": "Create a transactional RimWorld mod workspace outside the live game.", "inputSchema": schema({"name": {"type": "string"}, "package_id": {"type": "string"}, "author": {"type": "string"}, "description": {"type": "string"}, "workspace": {"type": "string"}}, ["name", "package_id"])},
+    {"name": "rw_project_new", "description": "Create a transactional RimWorld mod workspace outside the live game.", "inputSchema": schema({"name": {"type": "string"}, "package_id": {"type": "string"}, "author": {"type": "string"}, "description": {"type": "string"}, "workspace": {"type": "string"}, "rimworld_version": {"type": "array", "items": {"type": "string", "enum": list(SUPPORTED_VERSIONS)}}}, ["name", "package_id"])},
     {"name": "rw_plan_validate", "description": "Validate a typed RimWorldForge generation plan without writing files.", "inputSchema": schema({"plan": {"type": "string"}}, ["plan"])},
     {"name": "rw_generate", "description": "Apply a validated generation plan to a Forge workspace: About.xml, Def XML, LoadFolders, asset manifest.", "inputSchema": schema({"workspace": {"type": "string"}, "plan": {"type": "string"}}, ["workspace", "plan"])},
     {"name": "rw_validate", "description": "Static-validate About.xml, Def/Patch XML, duplicate names, texture paths and conservative reference candidates.", "inputSchema": schema({"workspace": {"type": "string"}, "index": {"type": "string"}}, ["workspace"])},
@@ -54,14 +55,17 @@ def call_tool(name: str, a: dict[str, Any]) -> dict[str, Any]:
         root = discover_game(a.get("game"))
         if not root:
             raise FileNotFoundError("RimWorld installation not found")
-        return build_index(root, Path(a["mods_root"]) if a.get("mods_root") else None, Path(a["output"]) if a.get("output") else None, active_version=a.get("version"))
+        mods = a.get("mods_root")
+        if isinstance(mods, str):
+            mods = [mods]
+        return build_index(root, [Path(m) for m in mods] if mods else None, Path(a["output"]) if a.get("output") else None, active_version=a.get("version"))
     if name == "rw_def_search":
         return {"ok": True, "results": search_index(a["query"], a.get("def_type"), Path(a["index"]) if a.get("index") else None, int(a.get("limit", 20)))}
     if name == "rw_def_inspect":
         found = inspect_def(a["def_name"], Path(a["index"]) if a.get("index") else None)
         return {"ok": bool(found), "def": found}
     if name == "rw_project_new":
-        return new_project(a["name"], a["package_id"], a.get("author", ""), a.get("description", "Generated with RimWorldForge."), Path(a["workspace"]) if a.get("workspace") else None)
+        return new_project(a["name"], a["package_id"], a.get("author", ""), a.get("description", "Generated with RimWorldForge."), Path(a["workspace"]) if a.get("workspace") else None, versions=a.get("rimworld_version") or None)
     if name == "rw_plan_validate":
         return validate_plan(read_json(Path(a["plan"])))
     if name == "rw_generate":
@@ -120,6 +124,10 @@ def handle(msg: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def main() -> int:
+    # MCP stdio is UTF-8; a Windows pipe would otherwise use the legacy code page.
+    for stream in (sys.stdin, sys.stdout):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     for raw in sys.stdin:
         raw = raw.strip()
         if not raw:
