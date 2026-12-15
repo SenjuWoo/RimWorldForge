@@ -15,7 +15,9 @@ Assert ($source -match '\[switch\]\$NoAgentIntegration') 'installer has no opt-o
 Assert ($source -match '\[switch\]\$ClaudeMcp') 'installer has no -ClaudeMcp opt-in switch'
 Assert (([regex]::Matches($source, '& claude mcp add')).Count -eq 1) 'installer registers the Claude MCP in more than one place'
 Assert ($source -match '(?s)if \(\$ClaudeMcp\) \{[^}]*& claude mcp add') 'installer registers the Claude MCP without -ClaudeMcp'
-Assert ($source -notmatch 'Remove-Item') 'installer deletes files; skill refresh must only add or overwrite its own files'
+Assert ($source -notmatch 'mcp add rimworldforge --command \$vpy --connect-timeout') 'installer passes --connect-timeout without probing hermes mcp add --help'
+Assert ($source -match "\`$after -notmatch 'rimworldforge'") 'installer trusts the hermes mcp add exit code instead of checking mcp list'
+Assert ($source -notmatch 'Remove-Item')'installer deletes files; skill refresh must only add or overwrite its own files'
 
 # Dry run in a path with spaces and non-ASCII characters must not touch user state.
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('Rim World ü ' + [guid]::NewGuid().ToString('N'))
