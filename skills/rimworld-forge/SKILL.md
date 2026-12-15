@@ -7,11 +7,13 @@ description: Build, inspect, validate, debug, and package RimWorld 1.6 and 1.7 m
 
 Use RimWorldForge as the execution and evidence layer. Do not answer a concrete mod-building request from memory when the installed game can settle the XML shape.
 
-**Forge-first:** on any RimWorld modding request, run `rwforge doctor`, ensure an index exists, and prefer Forge's search/validate/build loop over recalled XML. If the CLI is not on PATH, use the project's `.venv\Scripts\rwforge.exe`.
+**Forge-first:** on any RimWorld modding request, run `rwforge doctor`, ensure an index exists, and prefer Forge's search/validate/build loop over recalled XML. If the CLI is not on PATH, use the project's `.venv\Scripts\rwforge.exe`. The CLI contract (output, exit codes, usage errors) is in the checkout's `AGENTS.md`; `rwforge capabilities` returns the matrix and `docs_root`, the absolute docs folder.
+
+Doctor `ok` is forge health. Without RimWorld it stays `ok: true` with a `game.missing` warning: plan, generate, validate, build, art and `demo` still work; index/search/inspect/mods-scan/stage/csharp-* need the game.
 
 ## Default sequence
 
-1. `rw_doctor`.
+1. `rw_doctor` / `rwforge doctor`; follow its `next` list.
 2. Ensure a Def index exists for the current game/DLC set.
 3. Search several close vanilla/DLC examples with `rw_def_search`.
 4. Inspect exact XML with `rw_def_inspect` before using unfamiliar parents/fields.
@@ -30,7 +32,8 @@ Use RimWorldForge as the execution and evidence layer. Do not answer a concrete 
 - 1.7: `net10.0` on the Waylith engine, Harmony 3, `Logs/Player.log` plus `harmony.log.txt`.
 - Most 1.6 mods load on 1.7 unchanged. Do not force a rebuild without evidence that the assembly actually needs one.
 - `rwforge csharp-scaffold --version 1.7` generates the 1.7 reference set; 1.7 assemblies land in `source/1.7/Assemblies`.
-- Declare only the versions actually tested in `About.xml`. 1.7 was an unstable branch in October 2026.
+- 1.7 has been the stable Steam build since 2026-12-03; PCs without Vulkan can stay on 1.6. New projects declare the installed game's version, else 1.7; `--rimworld-version 1.6` (repeatable) overrides it.
+- Declare only the versions actually tested in `About.xml`.
 
 ## Routing
 
@@ -44,7 +47,7 @@ Use RimWorldForge as the execution and evidence layer. Do not answer a concrete 
 
 ## Art
 
-Read `docs/ART-PIPELINE.md`. Create/update `plans/ASSETS-NEEDED.json` before generating art. Ask an image system for individual transparent game assets, not a collage. Preserve direction, scale, anchor and naming across multi-direction sprites. A concept image is not a validated game texture.
+Read `ART-PIPELINE.md` in `docs_root`. Create/update `plans/ASSETS-NEEDED.json` before generating art. Ask an image system for individual transparent game assets, not a collage. Preserve direction, scale, anchor and naming across multi-direction sprites. A concept image is not a validated game texture.
 
 ### Free procedural art (default)
 
@@ -79,11 +82,11 @@ The foundation automates only the earlier tiers. If the user has not launched Ri
 
 ## Docs
 
-Read only the relevant file:
+The skill is copied out of the repository, so relative paths do not resolve from it. Get the docs folder from `rwforge capabilities` (`docs_root`, absolute) and read only the relevant file there:
 
-- `docs/MODDING-GUIDE.md` for mod/XML structure
-- `docs/CONTENT-RECIPES.md` for NPCs, factions, xenotypes, HAR races, animals, mechs, gear and buildings
-- `docs/ART-PIPELINE.md` for textures and generated art
-- `docs/VALIDATION.md` for evidence
-- `docs/EXTENDING.md` when adding Forge capabilities
-- `knowledge/SOURCES.md` for source hierarchy and freshness rules
+- `MODDING-GUIDE.md` for mod/XML structure
+- `CONTENT-RECIPES.md` for NPCs, factions, xenotypes, HAR races, animals, mechs, gear and buildings
+- `ART-PIPELINE.md` for textures and generated art
+- `VALIDATION.md` for evidence
+- `EXTENDING.md` when adding Forge capabilities
+- `../knowledge/SOURCES.md` (beside `docs_root`) for source hierarchy and freshness rules
