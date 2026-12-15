@@ -1,9 +1,23 @@
 # Changelog
 
-## Unreleased - 2026-11-25
+## 0.5.0 - 2026-12-15
 
-Documentation only; no code changes.
+Agent contract, honest doctor, RimWorld 1.7 stable, opt-in Claude MCP.
 
+- `rwforge doctor` reports forge health in `ok` (Python, Pillow, a writable state folder) and returns a `forge` block, `game_ready`, `warnings` (each with a `fix`) and `next` commands. A PC without RimWorld now gets `ok: true` and exit 0 with a `game.missing` warning instead of exit 2. Doctor also names configured paths that no longer exist and installed `rimworld-forge` skill copies whose content hash differs from the source.
+- Usage errors are one JSON envelope on stdout (`ok`, `error`, `fix`, `next`), stderr empty, exit 2. `--json` is accepted anywhere; JSON is compact when stdout is not a terminal.
+- Every subcommand has a help line, and `rwforge --help` ends with the golden path and exit codes. `python -m rwforge` works.
+- RimWorld 1.7 has been the stable Steam build since 2026-12-03. New projects declare the installed game's version, or 1.7 when no game is found (was always 1.6). A plan without `supportedVersions` keeps the workspace's version. `versions.DEFAULT_VERSION` replaces six hardcoded `"1.6"` defaults. Docs and the skill no longer call 1.7 unstable.
+- `RIMWORLD_FORGE_OFFLINE=1` now also skips Steam and default-path probing for the game itself.
+- `rwforge index --version 1.6|1.7`. MCP `rw_project_new` takes `rimworld_version`, and `rw_index` takes `mods_root` as one path or a list. The MCP server reads and writes UTF-8 on Windows pipes.
+- `rwforge capabilities` reports `docs_root`, the start commands and the default RimWorld version. The skill reads docs through `docs_root`, because installed copies are outside the repository.
+- Installer: the Claude Code MCP is registered only with `-ClaudeMcp`; the skill copy stays the default. Existing `rimworld-forge` skill copies (Hermes profiles, Claude Code, Codex) are refreshed file by file from the source; nothing in them is deleted.
+- Added `AGENTS.md` (the agent contract), `CLAUDE.md`, `docs/RELEASE.md` (the one release path, ending with the install step), `uabs-companion.json` (doctor runs from a fresh checkout as `python -m rwforge doctor` in `src`), `PLAN.md` and `QUALITY.md`. `docs/AGENT-WORKFLOW.md` keeps the routing detail and points at the skill for the sequence.
+- Added `tools/release_zip.py`: a byte-reproducible `RimWorldForge-<version>.zip` of the tracked files (without `.github/`) plus `SHA256SUMS.txt`.
+- CI runs Ubuntu (Python 3.10 and 3.14) and Windows (3.14, including the installer safety test). Dependabot also updates GitHub Actions.
+- New tests: doctor, usage envelope, help and byte ceilings, default version, AGENTS.md claims, version sync, public-text guard, MCP protocol and parity, release ZIP, installer safety from the Python suite.
+- Removed the unreferenced `assets/hero.svg` and `assets/mark.svg`.
+- Docs refresh from 2026-11-25, released here:
 - README rebuilt around a cover image and real terminal screenshots (`rwforge demo`, and the bundled Warden plan through validate, generate, assets-generate, validate and build). The deep reference moved to `docs/REFERENCE.md` (capability matrix, workflow, plan format, content routing, art, C#, MCP, evidence tiers, sources, roadmap) and `docs/INSTALL.md`.
 - Corrected install claims: the installer no longer mirrors MCP servers from the default Hermes profile (removed in 0.4.1), and `Uninstall.ps1` leaves the Hermes `rimworld` profile and its MCP entry in place. Documented `-DryRun`, `-NoAgentIntegration`, `-SkipTests`, `-KeepMcp`, `RIMWORLD_FORGE_OFFLINE`, `RWFORGE_DEBUG`, `stage` and `stage-rollback`.
 
