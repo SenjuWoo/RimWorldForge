@@ -29,7 +29,7 @@ agent the workflow, so no giant MCP schema has to ride along every turn.
 - **Approval-gated steps.** C# compile (`dotnet build`) and staging into `RimWorld/Mods` (with ownership manifest, backup and rollback) only run with `--approve`.
 - **Log diagnosis.** `log-analyze` groups `Player.log` (and 1.7's `harmony.log.txt`) failures: duplicate-exception storms, de-mangled Harmony wrappers, failure phases, optional redaction.
 
-![Terminal: rwforge 0.4.2 runs demo, which generates 7 textures (workbench, tool, four pawn directions, preview), validates with no errors or warnings and builds Forge-Demo.zip, noting it is a pipeline proof only](docs/presentation/screenshot-demo.png)
+![Terminal: rwforge runs demo, which generates 7 textures (workbench, tool, four pawn directions, preview), validates with no errors or warnings and builds Forge-Demo.zip, noting it is a pipeline proof only](docs/presentation/screenshot-demo.png)
 
 ## Install
 
