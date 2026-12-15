@@ -126,10 +126,23 @@ if ($NoAgentIntegration) {
     try { $mcpList = & hermes -p rimworld mcp list 2>$null | Out-String } catch {}
     if ($mcpList -notmatch 'rimworldforge') {
       $backup = Backup-IntegrationFile $cfg
-      & hermes -p rimworld mcp add rimworldforge --command $vpy --connect-timeout 30 --args $serverPy 2>$null
-      if ($LASTEXITCODE -ne 0) {
+      $hermesErrorPreference = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      # Probe the flags this Hermes accepts: newer releases dropped --connect-timeout.
+      $addHelp = ''
+      try { $addHelp = & hermes mcp add --help 2>$null | Out-String } catch {}
+      $addArgs = @('-p', 'rimworld', 'mcp', 'add', 'rimworldforge', '--command', $vpy)
+      if ($addHelp -match '--connect-timeout') { $addArgs += @('--connect-timeout', '30') }
+      $addArgs += @('--args', $serverPy)
+      # `hermes mcp add` probes the server, then asks "Enable all N tools? [Y/n/select]";
+      # answer yes on stdin. It exits 0 even when it saves nothing, so check the list.
+      try { 'y' | & hermes @addArgs 2>$null | Out-Host } catch {}
+      $after = ''
+      try { $after = & hermes -p rimworld mcp list 2>$null | Out-String } catch {}
+      $ErrorActionPreference = $hermesErrorPreference
+      if ($after -notmatch 'rimworldforge') {
         Restore-IntegrationFile $cfg $backup
-        Write-Warning 'hermes mcp add failed; profile config restored'
+        Write-Warning 'hermes mcp add did not register rimworldforge; profile config restored'
       } else {
         Write-Host "registered rimworldforge MCP -> $cfg"
       }

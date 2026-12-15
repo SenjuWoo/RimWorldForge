@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 - 2026-12-15
+
+Installer fix for current Hermes.
+
+- `Install.ps1` stopped at the Hermes MCP step on Hermes 1.0.x, before any skill copy was refreshed: `hermes mcp add` no longer accepts `--connect-timeout`, and the usage error ended the script under Windows PowerShell 5.1. The installer now passes that flag only when `hermes mcp add --help` lists it, answers the "Enable all tools?" prompt, and checks `hermes -p rimworld mcp list` instead of the exit code (which is 0 even when nothing was saved). A failed registration is a warning and the install continues.
+- The installer safety test guards both points.
+
 ## 0.5.0 - 2026-12-15
 
 Agent contract, honest doctor, RimWorld 1.7 stable, opt-in Claude MCP.
