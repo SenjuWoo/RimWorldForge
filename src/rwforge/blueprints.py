@@ -7,6 +7,7 @@ from typing import Any
 
 from .indexer import inspect_def
 from .util import DEF_NAME_RE, write_json
+from .versions import DEFAULT_VERSION
 
 
 def _element_value(elem: ET.Element) -> Any:
@@ -57,7 +58,7 @@ def blueprint_from_def(def_name: str, new_def_name: str, output: Path, index_pat
             "name": mod_name,
             "packageId": package_id,
             "author": "Author",
-            "supportedVersions": [record.get("game_version") or "1.6"],
+            "supportedVersions": [record.get("game_version") or DEFAULT_VERSION],
             "description": f"Blueprint derived from installed {def_name}. Review every inherited/copy field before release."
         },
         "defs": [{

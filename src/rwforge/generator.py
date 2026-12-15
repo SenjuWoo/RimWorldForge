@@ -7,7 +7,7 @@ from typing import Any
 
 from .project import write_about
 from .util import DEF_NAME_RE, PACKAGE_ID_RE, ensure_dir, read_json, safe_slug, write_json
-from .versions import SUPPORTED_VERSIONS
+from .versions import DEFAULT_VERSION, SUPPORTED_VERSIONS
 
 
 def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
@@ -25,7 +25,7 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
     package_id = str(mod.get("packageId", ""))
     if package_id and (not PACKAGE_ID_RE.match(package_id) or "." not in package_id):
         errors.append("mod.packageId should contain only letters/numbers/._- and include a dot")
-    versions = mod.get("supportedVersions", ["1.6"])
+    versions = mod.get("supportedVersions", [DEFAULT_VERSION])
     if not isinstance(versions, list) or not all(isinstance(x, str) for x in versions):
         errors.append("mod.supportedVersions must be a string list")
     elif not any(v in SUPPORTED_VERSIONS for v in versions):
@@ -145,10 +145,12 @@ def apply_plan(workspace: Path, plan_path: Path) -> dict[str, Any]:
     if not (workspace / "forge.json").is_file() or not source.is_dir():
         raise FileNotFoundError(f"Not a RimWorldForge workspace: {workspace}")
     mod = plan["mod"]
+    # A plan without supportedVersions keeps the version the workspace was made for.
+    target = str(read_json(workspace / "forge.json").get("targetRimWorld") or DEFAULT_VERSION)
     write_about(
         source / "About" / "About.xml",
         mod["name"], mod["packageId"], mod.get("author", ""),
-        mod.get("description", "Generated with RimWorldForge."), mod.get("supportedVersions", ["1.6"]),
+        mod.get("description", "Generated with RimWorldForge."), mod.get("supportedVersions") or [target],
     )
     dependencies = mod.get("dependencies", [])
     if dependencies:
