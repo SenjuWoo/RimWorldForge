@@ -41,3 +41,19 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: pwsh -NoProfile -File tests/test_install_safety.ps1
+
+  # Branch protection requires one check named "test"; this job reports it
+  # for the whole matrix so the matrix legs can change without a settings edit.
+  gate:
+    name: test
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every matrix leg passed
+        env:
+          RESULT: ${{ needs.test.result }}
+        run: |
+          echo "matrix result: $RESULT"
+          test "$RESULT" = "success"

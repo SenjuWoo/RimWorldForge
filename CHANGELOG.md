@@ -14,7 +14,7 @@ Agent contract, honest doctor, RimWorld 1.7 stable, opt-in Claude MCP.
 - Installer: the Claude Code MCP is registered only with `-ClaudeMcp`; the skill copy stays the default. Existing `rimworld-forge` skill copies (Hermes profiles, Claude Code, Codex) are refreshed file by file from the source; nothing in them is deleted.
 - Added `AGENTS.md` (the agent contract), `CLAUDE.md`, `docs/RELEASE.md` (the one release path, ending with the install step), `uabs-companion.json` (doctor runs from a fresh checkout as `python -m rwforge doctor` in `src`), `PLAN.md` and `QUALITY.md`. `docs/AGENT-WORKFLOW.md` keeps the routing detail and points at the skill for the sequence.
 - Added `tools/release_zip.py`: a byte-reproducible `RimWorldForge-<version>.zip` of the tracked files (without `.github/`) plus `SHA256SUMS.txt`.
-- CI runs Ubuntu (Python 3.10 and 3.14) and Windows (3.14, including the installer safety test). Dependabot also updates GitHub Actions.
+- CI runs Ubuntu (Python 3.10 and 3.14) and Windows (3.14, including the installer safety test), and one `test` gate job reports the whole matrix as the check branch protection requires. Dependabot also updates GitHub Actions.
 - New tests: doctor, usage envelope, help and byte ceilings, default version, AGENTS.md claims, version sync, public-text guard, MCP protocol and parity, release ZIP, installer safety from the Python suite.
 - Removed the unreferenced `assets/hero.svg` and `assets/mark.svg`.
 - Docs refresh from 2026-11-25, released here:
