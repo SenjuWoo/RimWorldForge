@@ -5,7 +5,7 @@ tasks are finished; this file says whether the result is good. Re-assess after
 every release or any change that touches what is scored here.
 
 Version: 0.5.1
-Commit: a29caa0
+Commit: 2f58c634fab1
 Date: 2026-12-15
 Assessor: claude-opus-5-5, the release session for 0.5.0 and 0.5.1, scoring only from runs and looks made on this PC and in CI on the 0.5.1 tree. 0.5.1 changes only the installer's Hermes MCP step and its safety test; the 0.5.0 runs of the CLI still apply. No RimWorld install exists on this PC.
 Verdict: usable-with-gaps
