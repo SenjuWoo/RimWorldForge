@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2 - 2026-12-18
+
+Agent contract: the learning loop.
+
+- `AGENTS.md` now tells an agent to read `lesson-inbox/` before working, take each lesson on its merits and close it with the Starter Bundle's `lesson.py done`, and to hand anything learned about another owner's tool, forge or skill that the next agent should not rediscover to that owner with `lesson.py drop <owner>`. No CLI change.
+
 ## 0.5.1 - 2026-12-15
 
 Installer fix for current Hermes.

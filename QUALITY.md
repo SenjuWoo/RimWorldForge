@@ -4,10 +4,10 @@ How good the current version really is, scored from evidence. "Done" means the
 tasks are finished; this file says whether the result is good. Re-assess after
 every release or any change that touches what is scored here.
 
-Version: 0.5.1
+Version: 0.5.2
 Commit: 2f58c634fab1
-Date: 2026-12-15
-Assessor: claude-opus-5-5, the release session for 0.5.0 and 0.5.1, scoring only from runs and looks made on this PC and in CI on the 0.5.1 tree. 0.5.1 changes only the installer's Hermes MCP step and its safety test; the 0.5.0 runs of the CLI still apply. No RimWorld install exists on this PC.
+Date: 2026-12-18
+Assessor: claude-opus-5-5, learning-loop pass for 0.5.2: only `AGENTS.md` text and the changelog changed, checked by the contract test and CI; the 0.5.1 runs on this PC and in CI still apply to the CLI and installer. No RimWorld install exists on this PC.
 Verdict: usable-with-gaps
 Bar: a modding workbench that lets an agent build a mod that loads and plays in RimWorld, with every claim backed by game or compiler evidence
 
