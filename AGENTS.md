@@ -17,3 +17,8 @@ validate, build. Run `rwforge capabilities` for the matrix and `docs_root`.
 - Evidence tiers: syntax_valid, references_valid, compiled, load_tested,
   runtime_tested, visual_tested. Never report a tier that was not reached.
 - Gate: `python -I tests/run_tests.py`. Release: `docs/RELEASE.md`.
+- Lessons: before working, read `lesson-inbox/` and take each on its merits
+  (fix a defect with a test, apply what holds, or reject it), then close it
+  with the bundle's `lesson.py done <file> --into <where>`. Anything learned
+  about another owner's tool, forge or skill that the next agent should not
+  rediscover goes to that owner via `lesson.py drop <owner>`.
