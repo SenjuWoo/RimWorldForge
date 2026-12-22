@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import os
 import sys
@@ -8,11 +10,13 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
+for folder in (str(SRC), str(ROOT / "mcp_server")):
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
 
 # Hermetic tests: never probe the real Steam libraries on the dev machine.
 os.environ.setdefault("RIMWORLD_FORGE_OFFLINE", "1")
@@ -20,6 +24,7 @@ os.environ.setdefault("RIMWORLD_FORGE_OFFLINE", "1")
 from rwforge.assets import emit_prompts
 from rwforge.blueprints import blueprint_from_def
 from rwforge.builder import build_project, rollback_stage, stage_project
+from rwforge.cli import main as cli_main
 from rwforge.csharp import scaffold as csharp_scaffold
 from rwforge.demo import run_demo
 from rwforge.discovery import player_log_candidates
@@ -145,6 +150,37 @@ class ForgeTests(unittest.TestCase):
                 names = zf.namelist()
                 self.assertTrue(any(x.endswith("About/About.xml") for x in names))
                 self.assertTrue(any(x.endswith("Defs/Generated/ThingDefs.xml") for x in names))
+
+    def test_validate_and_build_use_the_state_index_without_being_told(self):
+        import server  # mcp_server/server.py
+        # CLI and MCP each pick the index themselves, so both are driven here.
+        with tempfile.TemporaryDirectory() as td, mock.patch.dict(os.environ, {"RIMWORLD_FORGE_HOME": str(Path(td) / "state")}):
+            ws = Path(td) / "Ref"
+            new_project("Ref", "tester.ref", workspace=ws)
+            (ws / "source" / "Defs").mkdir(parents=True, exist_ok=True)
+            (ws / "source" / "Defs" / "R.xml").write_text(
+                "<Defs><PawnKindDef><defName>Tester_Kind</defName><hediffDef>Known_Hediff</hediffDef><thingDef>Missing_Thing</thingDef></PawnKindDef></Defs>",
+                encoding="utf-8")
+
+            def cli(command):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return cli_main([command, str(ws)])
+
+            def unresolved():
+                found = []
+                for run in (lambda: cli("validate"), lambda: cli("build"),
+                            lambda: server.call_tool("rw_validate", {"workspace": str(ws)}),
+                            lambda: server.call_tool("rw_build", {"workspace": str(ws)})):
+                    run()
+                    report = json.loads((ws / "reports" / "validation.json").read_text(encoding="utf-8"))
+                    found.append([p["value"] for p in report["warnings"] if p["code"] == "reference.unresolved_candidate"])
+                return found
+            self.assertEqual(unresolved(), [[]] * 4)  # no index yet: no game knowledge, no guesses
+            game = Path(td) / "RimWorld"
+            (game / "Data" / "Core" / "Defs").mkdir(parents=True)
+            (game / "Data" / "Core" / "Defs" / "H.xml").write_text("<Defs><HediffDef><defName>Known_Hediff</defName></HediffDef></Defs>", encoding="utf-8")
+            build_index(game)
+            self.assertEqual(unresolved(), [["Missing_Thing"]] * 4)
 
     def test_index_search_and_inspect(self):
         with tempfile.TemporaryDirectory() as td:
