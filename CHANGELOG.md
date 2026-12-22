@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0 - 2026-12-22
+
+Typed patches with an XPath dry run, and Def handling that matches how RimWorld names things.
+
+- Plans take a `patches` list: `generate` writes PatchOperation XML, `plan-validate` checks each operation's class and required children, and `validate` runs the XPaths against the Def index. A misspelled defName, or a path to a field the Def only inherits, is reported before the game is started.
+- One defName may be used by several Def types. An animal's ThingDef and PawnKindDef share a name; the plan check, `validate` and `build` rejected that as a duplicate.
+- `inspect` follows `ParentName` to the parent's `Name` attribute, so abstract parents are found, and it can inspect them by that name. `--type` picks one of several Defs with the same name, and `same_name` lists the others. The same option exists on `def-blueprint` and `rw_def_inspect`. Rebuild an existing index with `rwforge index`.
+- `def-blueprint` keeps lists that carry attributes (`<comps Inherit="False">`) and repeated tags intact, in the source's field order. Both came back as wrong XML before.
+- `validate` and `build` use the state index when it exists, as their help already said. Texture checks accept a folder (Graphic_Random, Graphic_StackCount) and also read `iconPath`, `uiIconPath` and `wornGraphicPath`. References inside `<li>` lists are checked too.
+- Placeholder pawns keep one palette across all directions and no longer carry a baked ground shadow; the contact sheet shows sprites on a soil tone.
+- A plan key the forge does not know is named in a warning instead of being ignored in silence.
+- The skill and art guide call the built-in generator what it is, placeholder art, and send final art to the best image route available.
+
 ## 0.5.2 - 2026-12-18
 
 Agent contract: the learning loop.

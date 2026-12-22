@@ -37,9 +37,9 @@ The first design rule is **inspect before inventing**. RimWorld's Defs map direc
 | Emit production image prompts from asset manifests | implemented |
 | Inspect source XML for an indexed Def | implemented |
 | Create isolated mod workspaces | implemented |
-| Generate `About.xml`, Def XML and `LoadFolders.xml` from typed JSON plans | implemented |
+| Generate `About.xml`, Def XML, PatchOperation XML and `LoadFolders.xml` from typed JSON plans | implemented |
 | Generic nested XML fields, lists and XML attributes | implemented |
-| Static About/Def/Patch validation | implemented |
+| Static About/Def/Patch validation, PatchOperation shape and XPath dry run against the index | implemented |
 | Duplicate defName and texture-path checks | implemented |
 | Conservative reference checks against a real game index (vanilla + installed mods) | implemented |
 | Clean build folder, ZIP, SHA-256 file manifest and receipt | implemented |

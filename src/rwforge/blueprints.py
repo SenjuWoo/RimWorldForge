@@ -32,19 +32,18 @@ def _element_value(elem: ET.Element) -> Any:
             out[child.tag] = value
         else:
             current = out[child.tag]
-            if not isinstance(current, list):
-                current = [{"_tag": child.tag, "_value": current}]
-            current.append({"_tag": child.tag, "_value": value})
-            out[child.tag] = current
+            if not (isinstance(current, dict) and "_each" in current):
+                current = out[child.tag] = {"_each": [current]}
+            current["_each"].append(value)
     if text:
         out["_text"] = text
     return out
 
 
-def blueprint_from_def(def_name: str, new_def_name: str, output: Path, index_path: Path | None = None, package_id: str = "author.blueprint", mod_name: str = "Blueprint Mod") -> dict[str, Any]:
+def blueprint_from_def(def_name: str, new_def_name: str, output: Path, index_path: Path | None = None, package_id: str = "author.blueprint", mod_name: str = "Blueprint Mod", def_type: str | None = None) -> dict[str, Any]:
     if not DEF_NAME_RE.match(new_def_name):
         raise ValueError(f"Invalid new defName: {new_def_name}")
-    record = inspect_def(def_name, index_path)
+    record = inspect_def(def_name, index_path, def_type)
     if not record or not record.get("xml"):
         raise FileNotFoundError(f"Indexed Def not found or could not be reopened: {def_name}")
     node = ET.fromstring(record["xml"])
@@ -73,5 +72,5 @@ def blueprint_from_def(def_name: str, new_def_name: str, output: Path, index_pat
         }],
         "assets": []
     }
-    write_json(output, plan)
+    write_json(output, plan, sort_keys=False)  # keep the Def's own field order
     return {"ok": True, "output": str(output), "source": def_name, "new_def_name": new_def_name, "def_type": node.tag}

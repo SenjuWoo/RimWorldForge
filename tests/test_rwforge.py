@@ -39,18 +39,87 @@ except ImportError:
 
 
 class ForgeTests(unittest.TestCase):
-    def test_plan_validation_rejects_duplicate_defname(self):
-        plan = {
-            "schema": 1,
-            "mod": {"name": "X", "packageId": "a.b"},
-            "defs": [
-                {"type": "ThingDef", "fields": {"defName": "A"}},
-                {"type": "PawnKindDef", "fields": {"defName": "A"}},
-            ],
-        }
-        result = validate_plan(plan)
-        self.assertFalse(result["ok"])
-        self.assertTrue(any("duplicate" in e for e in result["errors"]))
+    def test_duplicate_defname_is_per_def_type(self):
+        def plan(second):
+            return {"schema": 1, "mod": {"name": "X", "packageId": "a.b"},
+                    "defs": [{"type": "ThingDef", "fields": {"defName": "Tester_Wolf"}},
+                             {"type": second, "fields": {"defName": "Tester_Wolf"}}]}
+        self.assertTrue(any("duplicate" in e for e in validate_plan(plan("ThingDef"))["errors"]))
+        # every animal is a ThingDef and a PawnKindDef of the same name
+        self.assertTrue(validate_plan(plan("PawnKindDef"))["ok"])
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td) / "Animal"
+            new_project("Animal", "tester.animal", workspace=ws)
+            (ws / "plans" / "a.json").write_text(json.dumps(plan("PawnKindDef")), encoding="utf-8")
+            apply_plan(ws, ws / "plans" / "a.json")
+            self.assertEqual(validate_workspace(ws)["errors"], [])
+            (ws / "source" / "Defs" / "Twin.xml").write_text("<Defs><ThingDef><defName>tester_wolf</defName></ThingDef></Defs>", encoding="utf-8")
+            self.assertEqual([e["code"] for e in validate_workspace(ws)["errors"]], ["def.duplicate"])
+
+    def test_blueprint_round_trip_keeps_the_xml(self):
+        import xml.etree.ElementTree as ET
+        source = ("<ThingDef ParentName='AnimalThingBase'><defName>Wolf_Test</defName><comps Inherit='False'>"
+                  "<li Class='CompProperties_A'><x>1</x></li><li Class='CompProperties_B' /></comps>"
+                  "<tools><li><label>claw</label><power>7</power></li></tools>"
+                  "<race><lifeStage>One</lifeStage><lifeStage MayRequire='x.y'>Two</lifeStage></race></ThingDef>")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "RimWorld"
+            (root / "Data" / "Core" / "Defs").mkdir(parents=True)
+            (root / "Data" / "Core" / "Defs" / "W.xml").write_text(f"<Defs>{source}<PawnKindDef><defName>Wolf_Test</defName><race>Wolf_Test</race></PawnKindDef></Defs>", encoding="utf-8")
+            index, plan = Path(td) / "i.json", Path(td) / "p.json"
+            build_index(root, output=index)
+            blueprint_from_def("Wolf_Test", "Wolf_Test", plan, index, "tester.wolf", "Wolf")
+            ws = Path(td) / "Wolf"
+            new_project("Wolf", "tester.wolf", workspace=ws)
+            apply_plan(ws, plan)
+            made = ET.parse(ws / "source" / "Defs" / "Generated" / "ThingDefs.xml").getroot()[0]
+
+            def shape(e):
+                return (e.tag, dict(e.attrib), (e.text or "").strip(), [shape(c) for c in e])
+            self.assertEqual(shape(made), shape(ET.fromstring(source)))
+            both = inspect_def("Wolf_Test", index)
+            self.assertEqual((both["def_type"], both["same_name"][0]["def_type"]), ("ThingDef", "PawnKindDef"))
+            self.assertIn("<race>Wolf_Test</race>", inspect_def("Wolf_Test", index, "PawnKindDef")["xml"])
+
+    def test_patches_are_generated_and_dry_run_against_the_game(self):
+        game_defs = ("<Defs><ThingDef Name='BaseGun' Abstract='True'><statBases><Mass>3</Mass></statBases></ThingDef>"
+                     "<ThingDef ParentName='BaseGun'><defName>Gun_Test</defName><statBases><MarketValue>100</MarketValue></statBases></ThingDef></Defs>")
+
+        def op(cls, xpath, **more):
+            return {"class": cls, "fields": {"xpath": xpath, **more}}
+        good = op("PatchOperationReplace", 'Defs/ThingDef[defName="Gun_Test"]/statBases/MarketValue', value={"MarketValue": 250})
+        nested = {"class": "PatchOperationFindMod", "fields": {"mods": ["Combat Extended"], "match": {
+            "@Class": "PatchOperationAdd", "xpath": 'Defs/ThingDef[defName="CE_Only"]', "value": {"tickerType": "Normal"}}}}
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "RimWorld"
+            (root / "Data" / "Core" / "Defs").mkdir(parents=True)
+            (root / "Data" / "Core" / "Defs" / "Guns.xml").write_text(game_defs, encoding="utf-8")
+            index = Path(td) / "i.json"
+            build_index(root, output=index)
+            ws = Path(td) / "P"
+            new_project("P", "tester.patch", workspace=ws)
+
+            def run(*patches):
+                plan = {"schema": 1, "mod": {"name": "P", "packageId": "tester.patch"}, "defs": [], "patches": list(patches)}
+                (ws / "plans" / "p.json").write_text(json.dumps(plan), encoding="utf-8")
+                made = apply_plan(ws, ws / "plans" / "p.json")
+                self.assertTrue(made["ok"], made)
+                return validate_workspace(ws, index)
+
+            result = run(good, nested)
+            self.assertIn('<Operation Class="PatchOperationReplace">', (ws / "source" / "Patches" / "Generated.xml").read_text(encoding="utf-8"))
+            self.assertEqual([p["code"] for p in result["problems"] if p["code"].startswith("patch")], [])
+            self.assertEqual((result["stats"]["patch_operations"], result["stats"]["patch_xpaths_matched"]), (3, 1))
+            inherited = run(op("PatchOperationReplace", 'Defs/ThingDef[defName="Gun_Test"]/statBases/Mass', value={"Mass": 1}))
+            miss = [p for p in inherited["warnings"] if p["code"] == "patch.no_match"]
+            self.assertIn("BaseGun", miss[0]["message"])
+            typo = run(op("PatchOperationRemove", 'Defs/ThingDef[defName="gun_test"]'))
+            self.assertIn("did you mean 'Gun_Test'", [p for p in typo["warnings"] if p["code"] == "patch.unknown_def"][0]["message"])
+        for bad in (op("PatchOperationReplcae", "Defs/ThingDef", value={"a": 1}), op("PatchOperationAdd", "Defs/ThingDef"),
+                    op("PatchOperationRemove", 'Defs/ThingDef[defName="x"')):
+            self.assertFalse(validate_plan({"schema": 1, "mod": {"name": "P", "packageId": "t.p"}, "defs": [], "patches": [bad]})["ok"], bad)
+        ignored = validate_plan({"schema": 1, "mod": {"name": "P", "packageId": "t.p"}, "defs": [], "patchOperations": []})
+        self.assertTrue(any("patchOperations" in w for w in ignored["warnings"]))
 
     def test_workspace_generate_validate_build(self):
         with tempfile.TemporaryDirectory() as td:
@@ -108,6 +177,10 @@ class ForgeTests(unittest.TestCase):
             result = validate_workspace(ws)
             self.assertTrue(result["ok"])
             self.assertTrue(any(w["code"] == "texture.missing" for w in result["warnings"]))
+            folder = ws / "source" / "Textures" / "Tester" / "Missing"  # Graphic_Random points at a folder
+            folder.mkdir(parents=True)
+            (folder / "A.png").write_bytes(b"x")
+            self.assertFalse(any(w["code"] == "texture.missing" for w in validate_workspace(ws)["warnings"]))
 
     def test_blueprint_from_indexed_def_and_art_prompts(self):
         with tempfile.TemporaryDirectory() as td:
@@ -334,7 +407,7 @@ class VersionAndLogTests(unittest.TestCase):
             root = _fake_game(Path(td) / "RimWorld", "1.6.4850")
             defs = root / "Data" / "Core" / "Defs"
             (defs / "Base.xml").write_text(
-                '<Defs><ThingDef Name="BaseThing" Abstract="True"><defName>BaseThing</defName><statBases><MarketValue>10</MarketValue></statBases></ThingDef>'
+                '<Defs><ThingDef Name="BaseThing" Abstract="True"><statBases><MarketValue>10</MarketValue></statBases></ThingDef>'
                 '<ThingDef ParentName="BaseThing"><defName>ChildThing</defName></ThingDef></Defs>',
                 encoding="utf-8",
             )
@@ -342,7 +415,9 @@ class VersionAndLogTests(unittest.TestCase):
             build_index(root, output=index)
             record = inspect_def("ChildThing", index)
             self.assertEqual(record["parent_chain"][0]["name"], "BaseThing")
+            self.assertTrue(record["parent_chain"][0]["found"])
             self.assertTrue(record["parent_chain"][0]["abstract"])
+            self.assertIn("MarketValue", inspect_def("BaseThing", index)["xml"])
 
     def test_log_demangles_harmony_wrapper_and_phase(self):
         with tempfile.TemporaryDirectory() as td:
@@ -511,6 +586,8 @@ class ProceduralArtTests(unittest.TestCase):
             self.assertEqual(first["generated"], 4)
             for direction in ("south", "north", "east", "west"):
                 self.assertTrue((ws / "source" / "Textures/Test" / f"Pawn_{direction}.png").is_file())
+            report = json.loads((ws / "reports" / "assets-generated.json").read_text(encoding="utf-8"))
+            self.assertEqual(len({row["palette"] for row in report["generated"]}), 1)
             second = generate_assets(ws, seed="fixed")
             self.assertEqual(second["generated"], 0)
             self.assertEqual(second["skipped"], 4)

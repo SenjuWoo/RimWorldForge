@@ -23,7 +23,7 @@ agent the workflow, so no giant MCP schema has to ride along every turn.
 
 - **The game as the schema.** `index` reads Core and every installed DLC through Odyssey, plus your installed and Workshop mods (versioned `1.6/`, `1.7/`, `Common/` and `LoadFolders.xml` layouts included). `search`, `inspect` and `def-blueprint` let an agent copy a real Def instead of guessing tag names.
 - **Plans that mirror XML.** A typed JSON plan becomes `About.xml`, Def XML and `LoadFolders.xml`. Nested objects become nodes, lists become `<li>`, `@` keys carry attributes.
-- **Checks before the game starts.** Static About/Def/Patch validation, duplicate defNames, texture paths, and conservative cross-references against your real game index.
+- **Checks before the game starts.** Static About/Def/Patch validation, duplicate defNames, patch XPaths that match nothing, texture paths, and conservative cross-references against your real game index.
 - **Free art to start from.** `assets-generate` draws buildings, weapons, apparel, items, icons, directional pawns and 640x360 previews with Pillow: deterministic per seed, no network, no paid API.
 - **Clean builds with receipts.** A build folder, a ZIP, a SHA-256 file manifest and a receipt that records which evidence actually exists.
 - **Approval-gated steps.** C# compile (`dotnet build`) and staging into `RimWorld/Mods` (with ownership manifest, backup and rollback) only run with `--approve`.

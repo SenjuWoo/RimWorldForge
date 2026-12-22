@@ -15,7 +15,7 @@ from .csharp import build as csharp_build, scaffold as csharp_scaffold
 from .demo import run_demo
 from .discovery import discover_game, doctor, package_root, player_log_path
 from .generator import apply_plan, validate_plan
-from .indexer import build_index, inspect_def, search_index
+from .indexer import build_index, index_or_default, inspect_def, search_index
 from .logs import analyze_log
 from .mods import scan_mods
 from .project import new_project
@@ -130,6 +130,8 @@ def capabilities() -> dict:
             "about_xml_generation": "implemented",
             "loadfolders_generation": "implemented",
             "static_xml_validation": "implemented",
+            "typed_patch_operations": "implemented",
+            "patch_xpath_dry_run": "implemented_with_index",
             "candidate_reference_validation": "implemented_with_index",
             "texture_presence_checks": "implemented",
             "deterministic_build_zip_receipt": "implemented",
@@ -183,12 +185,14 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--limit", type=int, default=20, help="maximum results (default 20)")
 
     ins = cmd("inspect", "one indexed Def with its raw XML and ParentName chain (needs an index)")
-    ins.add_argument("def_name")
+    ins.add_argument("def_name", help="defName, or the Name of an abstract parent")
+    ins.add_argument("--type", help="Def type, when several types share the name, e.g. PawnKindDef")
     ins.add_argument("--index", help="index file (default: the state index)")
 
     bp = cmd("def-blueprint", "clone an installed Def into an editable typed plan (needs an index)")
     bp.add_argument("def_name")
     bp.add_argument("new_def_name")
+    bp.add_argument("--type", help="Def type, when several types share the name, e.g. PawnKindDef")
     bp.add_argument("--output", required=True, help="plan JSON to write")
     bp.add_argument("--index", help="index file (default: the state index)")
     bp.add_argument("--package-id", default="author.blueprint")
@@ -209,7 +213,7 @@ def parser() -> argparse.ArgumentParser:
     pv = cmd("plan-validate", "check a typed JSON plan without writing files")
     pv.add_argument("plan")
 
-    gen = cmd("generate", "apply a valid plan: About.xml, Def XML, LoadFolders.xml, asset manifest")
+    gen = cmd("generate", "apply a valid plan: About.xml, Def XML, Patch XML, LoadFolders.xml, asset manifest")
     gen.add_argument("workspace")
     gen.add_argument("plan")
 
@@ -219,7 +223,7 @@ def parser() -> argparse.ArgumentParser:
 
     b = cmd("build", "validate, then write a clean mod folder, ZIP and SHA-256 receipt")
     b.add_argument("workspace")
-    b.add_argument("--index", help="index file for reference checks")
+    b.add_argument("--index", help="index file for reference checks (default: the state index when present)")
 
     st = cmd("stage", "copy the built mod into RimWorld/Mods with backup and manifest (needs --approve)")
     st.add_argument("workspace")
@@ -293,10 +297,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "search":
             result = {"ok": True, "results": search_index(args.query, args.type, Path(args.index) if args.index else None, args.limit)}
         elif args.command == "inspect":
-            found = inspect_def(args.def_name, Path(args.index) if args.index else None)
+            found = inspect_def(args.def_name, Path(args.index) if args.index else None, args.type)
             result = {"ok": bool(found), "def": found}
         elif args.command == "def-blueprint":
-            result = blueprint_from_def(args.def_name, args.new_def_name, Path(args.output), Path(args.index) if args.index else None, args.package_id, args.mod_name)
+            result = blueprint_from_def(args.def_name, args.new_def_name, Path(args.output), Path(args.index) if args.index else None, args.package_id, args.mod_name, args.type)
         elif args.command == "mods-scan":
             result = scan_mods(require_game(args.game))
         elif args.command == "project-new":
@@ -310,9 +314,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "generate":
             result = apply_plan(Path(args.workspace), Path(args.plan))
         elif args.command == "validate":
-            result = validate_workspace(Path(args.workspace), Path(args.index) if args.index else None)
+            result = validate_workspace(Path(args.workspace), index_or_default(Path(args.index) if args.index else None))
         elif args.command == "build":
-            result = build_project(Path(args.workspace), Path(args.index) if args.index else None)
+            result = build_project(Path(args.workspace), index_or_default(Path(args.index) if args.index else None))
         elif args.command == "stage":
             result = stage_project(Path(args.workspace), require_game(args.game), args.approve)
         elif args.command == "art-prompts":

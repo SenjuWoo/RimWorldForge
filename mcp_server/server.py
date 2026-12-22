@@ -15,7 +15,7 @@ from rwforge.builder import build_project
 from rwforge.cli import capabilities
 from rwforge.discovery import discover_game, doctor
 from rwforge.generator import apply_plan, validate_plan
-from rwforge.indexer import build_index, inspect_def, search_index
+from rwforge.indexer import build_index, index_or_default, inspect_def, search_index
 from rwforge.logs import analyze_log
 from rwforge.project import new_project
 from rwforge.util import read_json
@@ -35,11 +35,11 @@ TOOLS = [
     {"name": "rw_capabilities", "description": "Return honest implemented/unsupported capability matrix, docs_root and evidence tiers.", "inputSchema": schema({})},
     {"name": "rw_index", "description": "Build a searchable Def index from Core + installed DLC, honoring 1.6/1.7 version folders and LoadFolders.xml. By default auto-discovers mods: game Mods folder plus every Steam library Workshop root; mods_root (one path or a list) replaces that.", "inputSchema": schema({"game": {"type": "string"}, "mods_root": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]}, "output": {"type": "string"}, "version": {"type": "string", "enum": list(SUPPORTED_VERSIONS)}})},
     {"name": "rw_def_search", "description": "Search the indexed vanilla/DLC Def corpus before inventing XML.", "inputSchema": schema({"query": {"type": "string"}, "def_type": {"type": "string"}, "index": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}, ["query"])},
-    {"name": "rw_def_inspect", "description": "Inspect one indexed Def and return its source plus raw XML when available.", "inputSchema": schema({"def_name": {"type": "string"}, "index": {"type": "string"}}, ["def_name"])},
+    {"name": "rw_def_inspect", "description": "Inspect one indexed Def and return its source plus raw XML when available.", "inputSchema": schema({"def_name": {"type": "string"}, "def_type": {"type": "string"}, "index": {"type": "string"}}, ["def_name"])},
     {"name": "rw_project_new", "description": "Create a transactional RimWorld mod workspace outside the live game.", "inputSchema": schema({"name": {"type": "string"}, "package_id": {"type": "string"}, "author": {"type": "string"}, "description": {"type": "string"}, "workspace": {"type": "string"}, "rimworld_version": {"type": "array", "items": {"type": "string", "enum": list(SUPPORTED_VERSIONS)}}}, ["name", "package_id"])},
     {"name": "rw_plan_validate", "description": "Validate a typed RimWorldForge generation plan without writing files.", "inputSchema": schema({"plan": {"type": "string"}}, ["plan"])},
-    {"name": "rw_generate", "description": "Apply a validated generation plan to a Forge workspace: About.xml, Def XML, LoadFolders, asset manifest.", "inputSchema": schema({"workspace": {"type": "string"}, "plan": {"type": "string"}}, ["workspace", "plan"])},
-    {"name": "rw_validate", "description": "Static-validate About.xml, Def/Patch XML, duplicate names, texture paths and conservative reference candidates.", "inputSchema": schema({"workspace": {"type": "string"}, "index": {"type": "string"}}, ["workspace"])},
+    {"name": "rw_generate", "description": "Apply a validated generation plan to a Forge workspace: About.xml, Def XML, Patch XML, LoadFolders, asset manifest.", "inputSchema": schema({"workspace": {"type": "string"}, "plan": {"type": "string"}}, ["workspace", "plan"])},
+    {"name": "rw_validate", "description": "Static-validate About.xml, Def/Patch XML, patch XPaths against the index, duplicate names, texture paths and conservative reference candidates.", "inputSchema": schema({"workspace": {"type": "string"}, "index": {"type": "string"}}, ["workspace"])},
     {"name": "rw_build", "description": "Build a clean mod folder + deterministic ZIP + SHA-256 receipt after validation.", "inputSchema": schema({"workspace": {"type": "string"}, "index": {"type": "string"}}, ["workspace"])},
     {"name": "rw_log_analyze", "description": "Analyze Player.log plus harmony.log.txt for XML inheritance, XPath, Harmony, texture and exception failures; optional PII redaction.", "inputSchema": schema({"log": {"type": "string"}, "context": {"type": "integer"}, "max_hits": {"type": "integer"}, "harmony_log": {"type": "string"}, "redact": {"type": "boolean"}}, ["log"])},
     {"name": "rw_assets_generate", "description": "Generate the workspace's declared textures locally with deterministic procedural art (free, no network). Inspect the PNGs afterwards.", "inputSchema": schema({"workspace": {"type": "string"}, "force": {"type": "boolean"}, "seed": {"type": "string"}}, ["workspace"])},
@@ -62,7 +62,7 @@ def call_tool(name: str, a: dict[str, Any]) -> dict[str, Any]:
     if name == "rw_def_search":
         return {"ok": True, "results": search_index(a["query"], a.get("def_type"), Path(a["index"]) if a.get("index") else None, int(a.get("limit", 20)))}
     if name == "rw_def_inspect":
-        found = inspect_def(a["def_name"], Path(a["index"]) if a.get("index") else None)
+        found = inspect_def(a["def_name"], Path(a["index"]) if a.get("index") else None, a.get("def_type"))
         return {"ok": bool(found), "def": found}
     if name == "rw_project_new":
         return new_project(a["name"], a["package_id"], a.get("author", ""), a.get("description", "Generated with RimWorldForge."), Path(a["workspace"]) if a.get("workspace") else None, versions=a.get("rimworld_version") or None)
@@ -71,9 +71,9 @@ def call_tool(name: str, a: dict[str, Any]) -> dict[str, Any]:
     if name == "rw_generate":
         return apply_plan(Path(a["workspace"]), Path(a["plan"]))
     if name == "rw_validate":
-        return validate_workspace(Path(a["workspace"]), Path(a["index"]) if a.get("index") else None)
+        return validate_workspace(Path(a["workspace"]), index_or_default(Path(a["index"]) if a.get("index") else None))
     if name == "rw_build":
-        return build_project(Path(a["workspace"]), Path(a["index"]) if a.get("index") else None)
+        return build_project(Path(a["workspace"]), index_or_default(Path(a["index"]) if a.get("index") else None))
     if name == "rw_log_analyze":
         return analyze_log(
             Path(a["log"]), int(a.get("context", 1)), int(a.get("max_hits", 200)),

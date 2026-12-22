@@ -16,7 +16,7 @@ Doctor `ok` is forge health. Without RimWorld it stays `ok: true` with a `game.m
 1. `rw_doctor` / `rwforge doctor`; follow its `next` list.
 2. Ensure a Def index exists for the current game/DLC set.
 3. Search several close vanilla/DLC examples with `rw_def_search`.
-4. Inspect exact XML with `rw_def_inspect` before using unfamiliar parents/fields.
+4. Inspect exact XML with `rw_def_inspect` before using unfamiliar parents/fields. It takes a parent's `Name` too; `same_name` lists other Defs of that name (an animal is a ThingDef and a PawnKindDef), chosen with `--type` / `def_type`.
 5. Choose the least-powerful surface that works: Defs, PatchOperations, established framework, C#, then Harmony.
 6. Create/reuse a Forge workspace.
 7. Write a JSON plan under `plans/` and run `rw_plan_validate`.
@@ -38,7 +38,7 @@ Doctor `ok` is forge health. Without RimWorld it stays `ok: true` with a `game.m
 ## Routing
 
 - Normal content: vanilla XML Defs first.
-- Existing-content edits: PatchOperations instead of overriding entire vanilla Defs.
+- Existing-content edits: PatchOperations instead of overriding entire vanilla Defs. Put them in the plan's `patches` list; with an index, `validate` dry-runs each XPath. Patches run before inheritance: an XPath to a field the Def only inherits matches nothing.
 - Human NPC archetypes: PawnKindDef + faction/equipment/backstory integration.
 - Biotech species concepts: GeneDef/XenotypeDef if genes can represent it.
 - Full custom humanoid race graphics/restrictions: current Humanoid Alien Races when the user accepts that dependency. Inspect current framework docs/examples, never guess HAR fields.
@@ -49,9 +49,9 @@ Doctor `ok` is forge health. Without RimWorld it stays `ok: true` with a `game.m
 
 Read `ART-PIPELINE.md` in `docs_root`. Create/update `plans/ASSETS-NEEDED.json` before generating art. Ask an image system for individual transparent game assets, not a collage. Preserve direction, scale, anchor and naming across multi-direction sprites. A concept image is not a validated game texture.
 
-### Free procedural art (default)
+### Built-in placeholder art
 
-When no paid image model is available, use the built-in local generator:
+Final art comes from the best image or drawing route this machine has (host image tool, AssetForge, a local model, hand-drawn): save each PNG at its manifest `target` path. The built-in generator fills whatever is still missing, so a mod can be loaded before its art is done; it never overwrites an existing file without `--force`:
 
 ```text
 rwforge assets-generate <workspace>

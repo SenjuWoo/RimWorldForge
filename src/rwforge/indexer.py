@@ -32,6 +32,7 @@ class DefRecord:
     xml_tag_count: int
     abstract: bool = False
     may_require: str | None = None
+    xml_name: str | None = None  # the Name attribute: what ParentName refers to
 
 
 def _iter_xml_files(root: Path) -> Iterable[Path]:
@@ -61,6 +62,7 @@ def _read_defs(path: Path, source_pack: str) -> tuple[list[DefRecord], list[dict
                     xml_tag_count=sum(1 for _ in child.iter()),
                     abstract=(child.attrib.get("Abstract", "").lower() == "true"),
                     may_require=child.attrib.get("MayRequire") or child.attrib.get("MayRequireAnyOf"),
+                    xml_name=child.attrib.get("Name"),
                 )
             )
     except (ET.ParseError, OSError) as exc:
@@ -155,7 +157,7 @@ def build_index(
                     found, bad = _read_defs(path, f"mod:{mod.name}")
                     records.extend(found)
                     errors.extend(bad)
-    destination = output or (ensure_dir(state_root() / "indexes") / "defs-index.json")
+    destination = output or default_index()
     payload = {
         "schema": 1,
         "game_root": str(game_root),
@@ -177,8 +179,19 @@ def build_index(
     }
 
 
+def default_index() -> Path:
+    return state_root() / "indexes" / "defs-index.json"
+
+
+def index_or_default(path: Path | None) -> Path | None:
+    """An explicit index, else the state index when one was built, else None (no game knowledge)."""
+    if path is not None:
+        return path
+    return default_index() if default_index().is_file() else None
+
+
 def load_index(path: Path | None = None) -> dict:
-    target = path or (state_root() / "indexes" / "defs-index.json")
+    target = path or default_index()
     if not target.is_file():
         raise FileNotFoundError(f"Def index not found: {target}. Run `rwforge index` first.")
     with target.open("r", encoding="utf-8") as f:
@@ -197,7 +210,7 @@ def search_index(query: str, def_type: str | None = None, index_path: Path | Non
     for rec in data.get("records", []):
         if def_type and rec.get("def_type", "").lower() != def_type.lower():
             continue
-        name = (rec.get("def_name") or "")
+        name = (rec.get("def_name") or rec.get("xml_name") or "")
         label = (rec.get("label") or "")
         hay = f"{name} {label} {rec.get('def_type','')} {rec.get('source_pack','')}".lower()
         score = 0.0
@@ -215,12 +228,12 @@ def search_index(query: str, def_type: str | None = None, index_path: Path | Non
             score += 4 * len(overlap) / math.sqrt(len(qt))
         if score > 0:
             scored.append((score, rec))
-    scored.sort(key=lambda x: (-x[0], x[1].get("def_name") or ""))
+    scored.sort(key=lambda x: (-x[0], x[1].get("def_name") or x[1].get("xml_name") or ""))
     return [{"score": round(score, 2), **rec} for score, rec in scored[: max(1, limit)]]
 
 
-def _parent_chain(record: dict, by_name: dict[str, dict]) -> list[dict]:
-    """Walk ParentName through the index so agents can see the inheritance path."""
+def _parent_chain(record: dict, by_name: dict[tuple[str, str], dict]) -> list[dict]:
+    """Walk ParentName (a Name attribute, per Def type) through the index so agents can see the inheritance path."""
     chain: list[dict] = []
     seen: set[str] = set()
     current = record
@@ -229,7 +242,7 @@ def _parent_chain(record: dict, by_name: dict[str, dict]) -> list[dict]:
         if not parent_name or parent_name.lower() in seen:
             break
         seen.add(parent_name.lower())
-        parent = by_name.get(parent_name.lower())
+        parent = by_name.get((current.get("def_type") or "", parent_name))
         if not parent:
             chain.append({"name": parent_name, "found": False})
             break
@@ -245,27 +258,36 @@ def _parent_chain(record: dict, by_name: dict[str, dict]) -> list[dict]:
     return chain
 
 
-def inspect_def(def_name: str, index_path: Path | None = None) -> dict | None:
+def _matches(def_type: str, def_name: str | None, xml_name: str | None, wanted: str, wanted_type: str | None) -> bool:
+    if wanted_type and def_type.lower() != wanted_type.lower():
+        return False
+    return wanted.lower() in {(def_name or "").strip().lower(), (xml_name or "").lower()} - {""}
+
+
+def inspect_def(def_name: str, index_path: Path | None = None, def_type: str | None = None) -> dict | None:
     data = load_index(index_path)
     records = data.get("records", [])
-    by_name = {(r.get("def_name") or "").lower(): r for r in records if r.get("def_name")}
-    for rec in records:
-        if (rec.get("def_name") or "").lower() == def_name.lower():
-            source = Path(rec["source_file"])
-            xml = None
-            try:
-                tree = ET.parse(source)
-                for child in tree.getroot():
-                    if (child.findtext("defName") or "").lower() == def_name.lower():
-                        xml = ET.tostring(child, encoding="unicode")
-                        break
-            except Exception:
-                pass
-            return {
-                **rec,
-                "game_version": data.get("game_version"),
-                "xml": xml,
-                "parent_chain": _parent_chain(rec, by_name),
-                "note": "Raw XML plus the ParentName chain. Forge does not emulate Verse.XmlInheritance merging; inherited fields must be read from the parent records.",
-            }
-    return None
+    hits = [r for r in records if _matches(r.get("def_type", ""), r.get("def_name"), r.get("xml_name"), def_name, def_type)]
+    if not hits:
+        return None
+    rec = hits[0]
+    xml = None
+    try:
+        for child in ET.parse(Path(rec["source_file"])).getroot():
+            if _matches(child.tag, child.findtext("defName"), child.attrib.get("Name"), def_name, rec["def_type"]):
+                xml = ET.tostring(child, encoding="unicode")
+                break
+    except (OSError, ET.ParseError):
+        pass
+    by_name = {(r["def_type"], r["xml_name"]): r for r in records if r.get("xml_name")}
+    found = {
+        **rec,
+        "game_version": data.get("game_version"),
+        "xml": xml,
+        "parent_chain": _parent_chain(rec, by_name),
+        "note": "Raw XML plus the ParentName chain. Forge does not emulate Verse.XmlInheritance merging; inherited fields must be read from the parent records.",
+    }
+    others = [{"def_type": r["def_type"], "source_pack": r["source_pack"], "source_file": r["source_file"]} for r in hits[1:]]
+    if others:  # an animal is a ThingDef and a PawnKindDef of one name; a mod may also redefine a Def
+        found["same_name"] = others
+    return found

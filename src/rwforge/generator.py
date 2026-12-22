@@ -5,14 +5,21 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+from .patches import check_shape, walk
 from .project import write_about
 from .util import DEF_NAME_RE, PACKAGE_ID_RE, ensure_dir, read_json, safe_slug, write_json
 from .versions import DEFAULT_VERSION, SUPPORTED_VERSIONS
 
 
+PLAN_KEYS = ("schema", "mod", "defs", "patches", "loadFolders", "assets")
+
+
 def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
+    for key in plan:
+        if key not in PLAN_KEYS:
+            warnings.append(f"plan.{key} is not a plan key and writes nothing; keys: {', '.join(PLAN_KEYS)}")
     if plan.get("schema") != 1:
         errors.append("plan.schema must be 1")
     mod = plan.get("mod")
@@ -38,7 +45,7 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(defs, list):
         errors.append("plan.defs must be a list")
         defs = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for i, item in enumerate(defs):
         if not isinstance(item, dict):
             errors.append(f"defs[{i}] must be an object")
@@ -55,17 +62,28 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"defs[{i}].fields.defName is required")
         elif not DEF_NAME_RE.match(dn):
             errors.append(f"defs[{i}] invalid defName: {dn}")
-        elif dn.lower() in seen:
-            errors.append(f"duplicate defName in plan: {dn}")
-        else:
-            seen.add(dn.lower())
+        elif (str(dtype), dn.lower()) in seen:
+            errors.append(f"duplicate {dtype} defName in plan: {dn}")
+        else:  # one name may serve several Def types: an animal's ThingDef and PawnKindDef share theirs
+            seen.add((str(dtype), dn.lower()))
         attrs = item.get("attributes", {})
         if attrs is not None and not isinstance(attrs, dict):
             errors.append(f"defs[{i}].attributes must be an object")
+    patches = plan.get("patches", [])
+    if not isinstance(patches, list):
+        errors.append("plan.patches must be a list")
+        patches = []
+    for i, item in enumerate(patches):
+        if not isinstance(item, dict) or not isinstance(item.get("class"), str) or not isinstance(item.get("fields"), dict):
+            errors.append(f"patches[{i}] must be an object with class (e.g. PatchOperationReplace) and fields (xpath, value ...)")
+            continue
+        for op, _ in walk(_operation(ET.Element("Patch"), item)):
+            for level, _code, message in check_shape(op):
+                (errors if level == "error" else warnings).append(f"patches[{i}]: {message}")
     assets = plan.get("assets", [])
     if assets is not None and not isinstance(assets, list):
         errors.append("plan.assets must be a list")
-    return {"ok": not errors, "errors": errors, "warnings": warnings, "defs": len(defs)}
+    return {"ok": not errors, "errors": errors, "warnings": warnings, "defs": len(defs), "patches": len(patches)}
 
 
 def _scalar_text(value: Any) -> str:
@@ -74,7 +92,16 @@ def _scalar_text(value: Any) -> str:
     return str(value)
 
 
+def _operation(parent: ET.Element, item: dict[str, Any]) -> ET.Element:
+    return _append_value(parent, "Operation", {"@Class": item["class"], **item["fields"]})
+
+
 def _append_value(parent: ET.Element, tag: str, value: Any) -> ET.Element:
+    if isinstance(value, dict) and isinstance(value.get("_each"), list):  # the same tag repeated
+        elem = parent
+        for entry in value["_each"]:
+            elem = _append_value(parent, tag, entry)
+        return elem
     if isinstance(value, dict):
         attrs = {k[1:]: _scalar_text(v) for k, v in value.items() if k.startswith("@")}
         elem = ET.SubElement(parent, tag, attrs)
@@ -83,7 +110,11 @@ def _append_value(parent: ET.Element, tag: str, value: Any) -> ET.Element:
         for key, child in value.items():
             if key.startswith("@") or key == "_text":
                 continue
-            _append_value(elem, key, child)
+            if key == "li" and isinstance(child, list):  # a list whose own tag has attributes: {"@Inherit": "False", "li": [...]}
+                for entry in child:
+                    _append_value(elem, "li", entry)
+            else:
+                _append_value(elem, key, child)
         return elem
     if isinstance(value, list):
         elem = ET.SubElement(parent, tag)
@@ -180,6 +211,18 @@ def apply_plan(workspace: Path, plan_path: Path) -> dict[str, Any]:
             target = target.with_suffix(".xml")
         _write_defs_file(target, items)
         generated.append(str(target.relative_to(workspace)))
+    patch_files: dict[str, ET.Element] = {}
+    for item in plan.get("patches", []):
+        _operation(patch_files.setdefault(item.get("file") or "Generated.xml", ET.Element("Patch")), item)
+    for relative, root in patch_files.items():
+        target = source / "Patches" / relative
+        if target.suffix.lower() != ".xml":
+            target = target.with_suffix(".xml")
+        ensure_dir(target.parent)
+        tree = ET.ElementTree(root)
+        _indent(tree)
+        tree.write(target, encoding="utf-8", xml_declaration=True)
+        generated.append(str(target.relative_to(workspace)))
     if plan.get("loadFolders"):
         _write_load_folders(source / "LoadFolders.xml", plan["loadFolders"])
         generated.append("source/LoadFolders.xml")
@@ -201,6 +244,7 @@ def apply_plan(workspace: Path, plan_path: Path) -> dict[str, Any]:
         "workspace": str(workspace),
         "generated": generated,
         "defs": len(plan.get("defs", [])),
+        "patches": len(plan.get("patches", [])),
         "assets_declared": len(assets),
         "warnings": verdict["warnings"],
     }

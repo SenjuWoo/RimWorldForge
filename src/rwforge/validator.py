@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+from .patches import DefSource, check_operations
 from .util import DEF_NAME_RE, PACKAGE_ID_RE, read_json, write_json
 from .versions import SUPPORTED_VERSIONS
 
@@ -14,6 +15,11 @@ REFERENCE_FIELDS = {
     "researchPrerequisites", "factionDef", "geneDef", "xenotype", "xenotypeDef", "body", "bodyDef",
     "soundDef", "designationCategory", "designationCategoryDef", "terrainDef", "stuffCategories",
 }
+
+
+# Tags whose text is a texture path under Textures/.
+TEXTURE_FIELDS = {"texPath", "iconPath", "uiIconPath", "wornGraphicPath"}
+IMAGE_SUFFIXES = (".png", ".dds", ".jpg", ".jpeg", ".tga")
 
 
 def _problem(level: str, code: str, message: str, file: str | None = None, **extra: Any) -> dict[str, Any]:
@@ -35,9 +41,10 @@ def _declared_asset_present(source: Path, asset: dict[str, Any]) -> bool:
 
 def _texture_exists(source: Path, tex_path: str) -> bool:
     base = source / "Textures" / Path(tex_path.replace("\\", "/"))
-    candidates = [base.with_suffix(ext) for ext in (".png", ".dds", ".jpg", ".jpeg", ".tga")]
-    if any(p.is_file() for p in candidates):
+    if any(base.with_name(base.name + ext).is_file() for ext in IMAGE_SUFFIXES):
         return True
+    if base.is_dir():  # Graphic_Random, Graphic_StackCount and the like take a folder of images
+        return any(p.suffix.lower() in IMAGE_SUFFIXES for p in base.iterdir())
     parent = base.parent
     if parent.is_dir():
         stem = base.name.lower()
@@ -75,13 +82,15 @@ def validate_workspace(workspace: Path, vanilla_index: Path | None = None) -> di
         except ET.ParseError as exc:
             problems.append(_problem("error", "about.xml", str(exc), str(about_path)))
     known_defs: set[str] = set()
+    records: list[dict[str, Any]] = []
     if vanilla_index and vanilla_index.is_file():
         try:
             data = read_json(vanilla_index)
-            known_defs.update((r.get("def_name") or "").lower() for r in data.get("records", []) if r.get("def_name"))
+            records = data.get("records", [])
+            known_defs.update(r["def_name"].lower() for r in records if r.get("def_name"))
         except Exception as exc:
             problems.append(_problem("warning", "index.unreadable", f"Could not read vanilla index: {exc}", str(vanilla_index)))
-    project_defs: dict[str, str] = {}
+    project_defs: dict[tuple[str, str], str] = {}
     parsed_nodes: list[tuple[Path, ET.Element]] = []
     defs_root = source / "Defs"
     for path in sorted(defs_root.rglob("*.xml")) if defs_root.is_dir() else []:
@@ -104,30 +113,38 @@ def validate_workspace(workspace: Path, vanilla_index: Path | None = None) -> di
                 continue
             if not DEF_NAME_RE.match(dn):
                 problems.append(_problem("error", "def.name_format", f"Invalid defName: {dn}", str(path), defName=dn))
-            key = dn.lower()
+            key = (node.tag, dn.lower())  # each Def type has its own names
             if key in project_defs:
-                problems.append(_problem("error", "def.duplicate", f"Duplicate project defName {dn}; first seen in {project_defs[key]}", str(path), defName=dn))
+                problems.append(_problem("error", "def.duplicate", f"Duplicate {node.tag} defName {dn}; first seen in {project_defs[key]}", str(path), defName=dn))
             else:
                 project_defs[key] = str(path)
-    known_defs.update(project_defs.keys())
+    known_defs.update(name for _, name in project_defs)
     for path, node in parsed_nodes:
         for elem in node.iter():
-            if elem.tag == "texPath" and elem.text and elem.text.strip():
+            if elem.tag in TEXTURE_FIELDS and elem.text and elem.text.strip():
                 stats["textures_referenced"] += 1
                 tex = elem.text.strip()
                 if not _texture_exists(source, tex):
-                    problems.append(_problem("warning", "texture.missing", f"No local texture found for texPath '{tex}'", str(path), texPath=tex))
-            if vanilla_index and elem.tag in REFERENCE_FIELDS and elem.text and elem.text.strip():
-                value = elem.text.strip()
+                    problems.append(_problem("warning", "texture.missing", f"No local texture found for {elem.tag} '{tex}' (fine when it is a game texture)", str(path), texPath=tex))
+            if not vanilla_index or elem.tag not in REFERENCE_FIELDS:
+                continue
+            for value in filter(None, ((e.text or "").strip() for e in (elem, *elem.findall("li")))):
                 if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", value) and value.lower() not in known_defs:
                     problems.append(_problem("warning", "reference.unresolved_candidate", f"Reference-like field <{elem.tag}> points to unknown '{value}'", str(path), value=value))
     patch_root = source / "Patches"
+    def_source = DefSource(records, [node for _, node in parsed_nodes]) if records else None
+    stats.update(patch_operations=0, patch_xpaths_matched=0, patch_xpaths_unchecked=0)
     for path in sorted(patch_root.rglob("*.xml")) if patch_root.is_dir() else []:
         stats["xml_files"] += 1
         try:
             root = ET.parse(path).getroot()
             if root.tag != "Patch":
                 problems.append(_problem("warning", "patch.root", "Patch XML normally uses <Patch> root", str(path)))
+                continue
+            found, counts = check_operations(root.findall("Operation"), def_source)
+            problems.extend(_problem(level, code, message, str(path)) for level, code, message in found)
+            for key, count in counts.items():
+                stats[key] += count
         except ET.ParseError as exc:
             problems.append(_problem("error", "patch.parse", str(exc), str(path)))
     load_folders = source / "LoadFolders.xml"
