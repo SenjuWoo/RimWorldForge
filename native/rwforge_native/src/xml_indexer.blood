@@ -63,21 +63,33 @@ priv fn x_push_utf8(mut out: std.bytes.Bytes, cp: u32) {
     }
 }
 
-priv fn decode_xml_entities(raw: [u8]) -> str {
+priv fn push_xml_norm_bytes(mut out: std.bytes.Bytes, raw: [u8]) {
     let n = raw.len()
-    let has_amp = false
-    for i in 0..n {
-        if raw[i] == 38 {
-            has_amp = true
-            break
-        }
-    }
-    if !has_amp {
-        return std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => "" }
-    }
-    let out = std.bytes.Bytes.with_capacity(n)
     let i: u64 = 0
     while i < n {
+        if raw[i] == 13 {
+            out.push_byte(10)
+            if i + 1 < n && raw[i + 1] == 10 {
+                i += 2
+            } else {
+                i += 1
+            }
+        } else {
+            out.push_byte(raw[i])
+            i += 1
+        }
+    }
+}
+
+priv fn push_decoded_xml_entities(mut out: std.bytes.Bytes, raw: [u8]) {
+    let n = raw.len()
+    let i: u64 = 0
+    while i < n {
+        if raw[i] == 13 {
+            out.push_byte(10)
+            if i + 1 < n && raw[i + 1] == 10 { i += 2 } else { i += 1 }
+            continue
+        }
         if raw[i] == 38 { // '&'
             let semi = i + 1
             while semi < n && raw[semi] != 59 && semi - i < 16 {
@@ -134,6 +146,22 @@ priv fn decode_xml_entities(raw: [u8]) -> str {
         out.push_byte(raw[i])
         i += 1
     }
+}
+
+priv fn decode_xml_entities(raw: [u8]) -> str {
+    let n = raw.len()
+    let needs_work = false
+    for i in 0..n {
+        if raw[i] == 38 || raw[i] == 13 {
+            needs_work = true
+            break
+        }
+    }
+    if !needs_work {
+        return std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => "" }
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    push_decoded_xml_entities(mut out, raw)
     out.to_str() catch { std.Malformed { .. } => "" }
 }
 
@@ -231,8 +259,15 @@ priv fn parse_defs_xml(
             while pos < n && raw[pos] != 60 {
                 pos += 1
             }
-            if in_def && capture_kind != 0 && tag_stack.len() == capture_depth {
-                capture_buf.push_bytes(raw[tstart..pos])
+            if root_closed || !root_seen {
+                for k in tstart..pos {
+                    if !x_is_ws(raw[k]) {
+                        errors.push(XmlParseError { file: source_file.clone(), error: "junk outside root element" })
+                        return
+                    }
+                }
+            } else if in_def && capture_kind != 0 && tag_stack.len() == capture_depth {
+                push_decoded_xml_entities(mut capture_buf, raw[tstart..pos])
             }
             continue
         }
@@ -271,7 +306,7 @@ priv fn parse_defs_xml(
             while p + 2 < n {
                 if raw[p] == 93 && raw[p + 1] == 93 && raw[p + 2] == 62 {
                     if in_def && capture_kind != 0 && tag_stack.len() == capture_depth {
-                        capture_buf.push_bytes(raw[cstart..p])
+                        push_xml_norm_bytes(mut capture_buf, raw[cstart..p])
                     }
                     pos = p + 3
                     found = true
@@ -354,7 +389,7 @@ priv fn parse_defs_xml(
 
             let new_depth = tag_stack.len()
             if in_def && capture_kind != 0 && new_depth + 1 == capture_depth {
-                let decoded = decode_xml_entities(capture_buf.view_of())
+                let decoded = capture_buf.to_str() catch { std.Malformed { .. } => "" }
                 let trimmed = decoded.trim()
                 if capture_kind == 1 && !cur_has_def_name {
                     if trimmed.len() > 0 {

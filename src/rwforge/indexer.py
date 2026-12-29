@@ -604,11 +604,17 @@ def search_index_with_total(
 ) -> tuple[list[dict[str, Any]], int]:
     from .native import search_native_index
 
-    handle = _get_native_index_handle(index_path)
-    if handle is not None:
-        native_out = search_native_index(handle, query, def_type, source_pack, limit, compact)
-        if native_out is not None:
-            return native_out
+    ascii_query = (
+        query.isascii()
+        and (def_type is None or def_type.isascii())
+        and (source_pack is None or source_pack.isascii())
+    )
+    if ascii_query:
+        handle = _get_native_index_handle(index_path)
+        if handle is not None:
+            native_out = search_native_index(handle, query, def_type, source_pack, limit, compact)
+            if native_out is not None:
+                return native_out
 
     cached = _get_cached_index(index_path)
     subqueries = [part.strip().lower() for part in query.split("|") if part.strip()]
