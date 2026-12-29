@@ -197,7 +197,10 @@ if ((Test-Path $codexDir) -and -not $NoAgentIntegration) {
   $cxSkills = Join-Path $env:USERPROFILE '.agents\skills\rimworld-forge'
   $cxOld = Join-Path $codexDir 'skills\rimworld-forge'
   if ((Test-Path -LiteralPath (Join-Path $cxOld 'SKILL.md')) -and -not ((Get-Item -LiteralPath $cxOld -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    Remove-Item -LiteralPath $cxOld -Recurse -Force   # Codex reads both folders and would list it twice
+    # Codex reads both folders and would list it twice: the older copy moves aside.
+    $aside = Join-Path $env:LOCALAPPDATA ('RimWorldForge\old-codex-skill-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $aside) | Out-Null
+    Move-Item -LiteralPath $cxOld -Destination $aside
   }
   Write-Host ''
   Write-Host ("== Codex == skill: " + (Sync-SkillCopy $cxSkills) + ' (Codex has no native MCP project scope; point it at the server command manually if wanted)')
