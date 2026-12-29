@@ -28,7 +28,7 @@ PATH (open a new shell afterwards). Then it wires up every agent CLI it finds on
 |---|---|
 | **Hermes** | Creates a dedicated `rimworld` profile (`hermes -p rimworld`) if it does not exist, adds the rimworldforge MCP server **only in that profile** and installs the skill there — zero token cost in other profiles. It never seeds skills from other profiles, never borrows another forge's config and never rewrites Hermes YAML by text substitution |
 | **Claude Code** | Installs the skill to `~/.claude/skills`. The MCP is registered at user scope (`claude mcp add --scope user`) only with `-ClaudeMcp`, because a user-scope MCP loads into every Claude session on the PC |
-| **Codex CLI** | Copies the skill to `~/.codex/skills` (Codex has no project-scoped MCP config; point it at the server command manually if wanted) |
+| **Codex CLI** | Copies the skill to `~/.agents/skills` (Codex has no project-scoped MCP config; point it at the server command manually if wanted) |
 
 Integration is additive: an existing MCP registration is left untouched, a config file is
 backed up before a registration is added and restored if the client command fails, and no
@@ -50,7 +50,7 @@ Installer switches:
 ### Uninstall
 
 `Uninstall.ps1` removes the rimworldforge MCP from Claude Code's user config if it was
-registered (keep it with `-KeepMcp`), the skill copies in `~/.claude/skills`, `~/.codex/skills` and the Hermes
+registered (keep it with `-KeepMcp`), the skill copies in `~/.claude/skills`, `~/.agents/skills` and the Hermes
 `rimworld` profile, the `rwforge` launcher and its PATH entry, and the local `.venv`. The
 Hermes `rimworld` profile itself and its MCP entry are left in place; remove the profile
 with Hermes' own profile commands if you no longer want it. Generated workspaces stay

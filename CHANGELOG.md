@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1 - 2026-12-29
+
+- Plans write the rest of `About.xml`: `loadAfter`, `loadBefore`, `forceLoadAfter`, `forceLoadBefore`, `incompatibleWith`, `modVersion`, `url`, `modIconPath`, `authors` and the by-version forms. They were dropped without a word, so a mod that needs Harmony shipped without its load order. A dependency is put in `loadAfter` by itself, an unknown `mod` key is named in a warning, and what you added to `About.xml` by hand stays when the plan is generated again.
+- A shared parent Def (`Abstract` with a `Name`) no longer needs a made-up `defName`.
+- The Codex skill is installed in `~/.agents/skills`. Codex reads that folder and `~/.codex/skills` and listed the skill twice.
+
 ## 0.6.0 - 2026-12-22
 
 Typed patches with an XPath dry run, and Def handling that matches how RimWorld names things.

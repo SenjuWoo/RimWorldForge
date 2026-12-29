@@ -194,7 +194,11 @@ if ($claude -and -not $NoAgentIntegration) {
 # --- Codex CLI: optional skill copy, additive only ---
 $codexDir = Join-Path $env:USERPROFILE '.codex'
 if ((Test-Path $codexDir) -and -not $NoAgentIntegration) {
-  $cxSkills = Join-Path $codexDir 'skills\rimworld-forge'
+  $cxSkills = Join-Path $env:USERPROFILE '.agents\skills\rimworld-forge'
+  $cxOld = Join-Path $codexDir 'skills\rimworld-forge'
+  if ((Test-Path -LiteralPath (Join-Path $cxOld 'SKILL.md')) -and -not ((Get-Item -LiteralPath $cxOld -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    Remove-Item -LiteralPath $cxOld -Recurse -Force   # Codex reads both folders and would list it twice
+  }
   Write-Host ''
   Write-Host ("== Codex == skill: " + (Sync-SkillCopy $cxSkills) + ' (Codex has no native MCP project scope; point it at the server command manually if wanted)')
 }

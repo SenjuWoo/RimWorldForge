@@ -43,6 +43,40 @@ except ImportError:
     HAS_PIL = False
 
 
+class AboutAndAbstractTests(unittest.TestCase):
+    MOD = {"name": "Shared base", "packageId": "me.base", "loadAfter": ["ludeon.rimworld"], "modVersion": "1.2",
+           "url": "https://example.com", "dependencies": ["brrainz.harmony"], "colour": "red",
+           "loadAfterByVersion": {"1.6": ["other.mod"]}}
+
+    def test_an_abstract_parent_needs_a_name_not_a_defname(self):
+        base = {"type": "ThingDef", "attributes": {"Name": "GR_Base", "Abstract": True}, "fields": {"category": "Item"}}
+        child = {"type": "ThingDef", "attributes": {"ParentName": "GR_Base"}, "fields": {"defName": "GR_Child"}}
+        mod = {"name": "x", "packageId": "a.b"}
+        self.assertEqual(validate_plan({"schema": 1, "mod": mod, "defs": [base, child]})["errors"], [])
+        self.assertTrue(validate_plan({"schema": 1, "mod": mod, "defs": [base, base]})["errors"])
+        nameless = {**base, "attributes": {"Abstract": True}}
+        self.assertTrue(validate_plan({"schema": 1, "mod": mod, "defs": [nameless]})["errors"])
+
+    def test_about_fields_are_written_and_hand_edits_stay(self):
+        import tempfile
+        import xml.etree.ElementTree as ET
+        from rwforge.generator import _write_about
+        verdict = validate_plan({"schema": 1, "mod": self.MOD, "defs": []})
+        self.assertTrue(verdict["ok"], verdict)
+        self.assertEqual([w for w in verdict["warnings"] if "mod.colour" in w].__len__(), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            about = Path(tmp) / "About.xml"
+            _write_about(about, self.MOD, ["1.6"])
+            text = about.read_text(encoding="utf-8").replace("</ModMetaData>", "<steamAppId>1</steamAppId></ModMetaData>")
+            about.write_text(text, encoding="utf-8")
+            _write_about(about, self.MOD, ["1.6"])
+            root = ET.parse(about).getroot()
+        self.assertEqual([li.text for li in root.find("loadAfter")], ["ludeon.rimworld", "brrainz.harmony"])
+        self.assertEqual((root.findtext("modVersion"), root.findtext("url"), root.findtext("steamAppId")), ("1.2", "https://example.com", "1"))
+        self.assertEqual(root.find("loadAfterByVersion/v1.6/li").text, "other.mod")
+        self.assertEqual(len(root.findall("modDependencies")), 1)
+
+
 class ForgeTests(unittest.TestCase):
     def test_duplicate_defname_is_per_def_type(self):
         def plan(second):

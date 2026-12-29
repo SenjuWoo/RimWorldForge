@@ -251,7 +251,8 @@ def tree_hash(folder: Path) -> str | None:
 def skill_locations() -> list[Path]:
     """Where installed copies of the skill can live (Claude, Codex, Hermes profiles)."""
     home = Path.home()
-    out = [home / ".claude" / "skills" / SKILL_NAME, home / ".codex" / "skills" / SKILL_NAME]
+    out = [home / ".claude" / "skills" / SKILL_NAME, home / ".agents" / "skills" / SKILL_NAME,
+           home / ".codex" / "skills" / SKILL_NAME]
     hermes_roots = [home / ".hermes"]
     if os.name == "nt":
         hermes_roots.insert(0, Path(os.environ.get("LOCALAPPDATA", home / "AppData" / "Local")) / "hermes")

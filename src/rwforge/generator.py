@@ -14,6 +14,13 @@ from .versions import DEFAULT_VERSION, SUPPORTED_VERSIONS
 PLAN_KEYS = ("schema", "mod", "defs", "patches", "loadFolders", "assets")
 
 
+# About.xml: a plan key writes the element of the same name. `dependencies` is modDependencies.
+ABOUT_TEXT = ("modVersion", "url", "modIconPath", "shortName")
+ABOUT_LISTS = ("authors", "loadAfter", "loadBefore", "forceLoadAfter", "forceLoadBefore", "incompatibleWith")
+ABOUT_BY_VERSION = ("loadAfterByVersion", "loadBeforeByVersion", "incompatibleWithByVersion", "descriptionsByVersion")
+MOD_KEYS = ("name", "packageId", "author", "description", "supportedVersions", "dependencies", *ABOUT_TEXT, *ABOUT_LISTS, *ABOUT_BY_VERSION)
+
+
 def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -29,6 +36,15 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
     for key in ("name", "packageId"):
         if not isinstance(mod.get(key), str) or not mod.get(key, "").strip():
             errors.append(f"mod.{key} is required")
+    for key in mod:
+        if key not in MOD_KEYS:
+            warnings.append(f"mod.{key} is not a plan key and writes nothing; keys: {', '.join(MOD_KEYS)}")
+    for key in ABOUT_LISTS:
+        if key in mod and not (isinstance(mod[key], list) and all(isinstance(x, str) for x in mod[key])):
+            errors.append(f"mod.{key} must be a string list")
+    for key in ABOUT_BY_VERSION:
+        if key in mod and not isinstance(mod[key], dict):
+            errors.append(f'mod.{key} must be an object such as {{"1.6": ...}}')
     package_id = str(mod.get("packageId", ""))
     if package_id and (not PACKAGE_ID_RE.match(package_id) or "." not in package_id):
         errors.append("mod.packageId should contain only letters/numbers/._- and include a dot")
@@ -58,7 +74,17 @@ def validate_plan(plan: dict[str, Any]) -> dict[str, Any]:
             errors.append(f"defs[{i}].fields must be an object")
             continue
         dn = fields.get("defName")
-        if not isinstance(dn, str) or not dn:
+        attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else {}
+        named = str(attrs.get("Name") or "")
+        if named and (str(dtype), "@" + named.lower()) in seen:
+            errors.append(f"duplicate {dtype} Name in plan: {named}")
+        elif named:
+            seen.add((str(dtype), "@" + named.lower()))
+        if str(attrs.get("Abstract")).lower() == "true" and dn is None:
+            # A shared parent: other Defs name it in ParentName, the game never loads it by defName.
+            if not named:
+                errors.append(f"defs[{i}] is abstract and needs attributes.Name, the name its children use in ParentName")
+        elif not isinstance(dn, str) or not dn:
             errors.append(f"defs[{i}].fields.defName is required")
         elif not DEF_NAME_RE.match(dn):
             errors.append(f"defs[{i}] invalid defName: {dn}")
@@ -166,6 +192,59 @@ def _write_load_folders(path: Path, spec: dict[str, Any]) -> None:
     tree.write(path, encoding="utf-8", xml_declaration=True)
 
 
+def _write_about(path: Path, mod: dict[str, Any], versions: list[str]) -> None:
+    """About.xml from the plan. What a person added by hand and the plan does not name stays."""
+    before = []
+    if path.is_file():
+        try:
+            before = list(ET.parse(path).getroot())
+        except ET.ParseError:
+            before = []
+    write_about(path, mod["name"], mod["packageId"], mod.get("author", ""),
+                mod.get("description", "Generated with RimWorldForge."), versions)
+    about = ET.parse(path)
+    root = about.getroot()
+
+    def lines(tag: str, values) -> None:
+        box = ET.SubElement(root, tag)
+        for value in values:
+            ET.SubElement(box, "li").text = str(value)
+
+    for key in ABOUT_TEXT:
+        if mod.get(key) not in (None, ""):
+            ET.SubElement(root, key).text = _scalar_text(mod[key])
+    dependencies = [{"packageId": dep} if isinstance(dep, str) else dep for dep in mod.get("dependencies") or []]
+    if dependencies:
+        deps = ET.SubElement(root, "modDependencies")
+        for dep in dependencies:
+            li = ET.SubElement(deps, "li")
+            ET.SubElement(li, "packageId").text = str(dep["packageId"])
+            ET.SubElement(li, "displayName").text = str(dep.get("displayName", dep["packageId"]))
+            for key in ("steamWorkshopUrl", "downloadUrl"):
+                if dep.get(key):
+                    ET.SubElement(li, key).text = str(dep[key])
+    lists = {key: list(mod.get(key) or []) for key in ABOUT_LISTS}
+    # A dependency that loads later than the mod is not there when the mod needs it.
+    said = {x.lower() for key in ("loadAfter", "loadBefore", "forceLoadAfter", "forceLoadBefore") for x in lists[key]}
+    lists["loadAfter"] += [str(dep["packageId"]) for dep in dependencies if str(dep["packageId"]).lower() not in said]
+    for key, values in lists.items():
+        if values:
+            lines(key, values)
+    for key in ABOUT_BY_VERSION:
+        if mod.get(key):
+            box = ET.SubElement(root, key)
+            for version, value in mod[key].items():
+                item = ET.SubElement(box, "v" + str(version).lstrip("v"))
+                for entry in value if isinstance(value, list) else []:
+                    ET.SubElement(item, "li").text = str(entry)
+                if not isinstance(value, list):
+                    item.text = str(value)
+    written = {child.tag for child in root}
+    root.extend(child for child in before if isinstance(child.tag, str) and child.tag not in written)
+    _indent(about)
+    about.write(path, encoding="utf-8", xml_declaration=True)
+
+
 def apply_plan(workspace: Path, plan_path: Path) -> dict[str, Any]:
     plan = read_json(plan_path)
     verdict = validate_plan(plan)
@@ -178,28 +257,7 @@ def apply_plan(workspace: Path, plan_path: Path) -> dict[str, Any]:
     mod = plan["mod"]
     # A plan without supportedVersions keeps the version the workspace was made for.
     target = str(read_json(workspace / "forge.json").get("targetRimWorld") or DEFAULT_VERSION)
-    write_about(
-        source / "About" / "About.xml",
-        mod["name"], mod["packageId"], mod.get("author", ""),
-        mod.get("description", "Generated with RimWorldForge."), mod.get("supportedVersions") or [target],
-    )
-    dependencies = mod.get("dependencies", [])
-    if dependencies:
-        about = ET.parse(source / "About" / "About.xml")
-        root = about.getroot()
-        deps = ET.SubElement(root, "modDependencies")
-        for dep in dependencies:
-            li = ET.SubElement(deps, "li")
-            if isinstance(dep, str):
-                ET.SubElement(li, "packageId").text = dep
-                ET.SubElement(li, "displayName").text = dep
-            else:
-                ET.SubElement(li, "packageId").text = str(dep["packageId"])
-                ET.SubElement(li, "displayName").text = str(dep.get("displayName", dep["packageId"]))
-                if dep.get("steamWorkshopUrl"):
-                    ET.SubElement(li, "steamWorkshopUrl").text = str(dep["steamWorkshopUrl"])
-        _indent(about)
-        about.write(source / "About" / "About.xml", encoding="utf-8", xml_declaration=True)
+    _write_about(source / "About" / "About.xml", mod, mod.get("supportedVersions") or [target])
     grouped: dict[str, list[dict[str, Any]]] = {}
     for item in plan.get("defs", []):
         group = item.get("file") or f"Generated/{item['type']}s.xml"
