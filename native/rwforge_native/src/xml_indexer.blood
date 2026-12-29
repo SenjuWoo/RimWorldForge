@@ -1,0 +1,793 @@
+// Native Blood XML Def scanner & compact JSON index builder.
+// Exact semantic parity with src/rwforge/indexer.py (_read_defs + build_index).
+
+priv fn x_is_ws(b: u8) -> bool {
+    b == 32 || b == 9 || b == 10 || b == 13
+}
+
+priv fn x_is_name_start(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 58 || b >= 128
+}
+
+priv fn x_is_name_char(b: u8) -> bool {
+    x_is_name_start(b) || (b >= 48 && b <= 57) || b == 45 || b == 46
+}
+
+priv fn x_to_lower(b: u8) -> u8 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+priv fn is_dlc_pack(pack: str) -> bool {
+    pack == "Core" || pack == "Royalty" || pack == "Ideology" || pack == "Biotech" || pack == "Anomaly" || pack == "Odyssey"
+}
+
+priv fn is_dlc_only_pack(pack: str) -> bool {
+    pack == "Royalty" || pack == "Ideology" || pack == "Biotech" || pack == "Anomaly" || pack == "Odyssey"
+}
+
+priv fn is_class_tag(tag: str) -> bool {
+    tag == "thingClass"
+        || tag == "workerClass"
+        || tag == "driverClass"
+        || tag == "compClass"
+        || tag == "hediffClass"
+        || tag == "verbClass"
+        || tag == "jobClass"
+        || tag == "defClass"
+        || tag == "aiClass"
+        || tag == "class"
+}
+
+priv fn x_hex_val(c: u8) -> u32 {
+    if c >= 48 && c <= 57 { return (c - 48).to_u32() }
+    if c >= 65 && c <= 70 { return (c - 55).to_u32() }
+    if c >= 97 && c <= 102 { return (c - 87).to_u32() }
+    255
+}
+
+priv fn x_push_utf8(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 128 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 2048 {
+        out.push_byte((192 | (cp >> 6)).to_u8())
+        out.push_byte((128 | (cp & 63)).to_u8())
+    } else if cp < 65536 {
+        out.push_byte((224 | (cp >> 12)).to_u8())
+        out.push_byte((128 | ((cp >> 6) & 63)).to_u8())
+        out.push_byte((128 | (cp & 63)).to_u8())
+    } else if cp <= 1114111 {
+        out.push_byte((240 | (cp >> 18)).to_u8())
+        out.push_byte((128 | ((cp >> 12) & 63)).to_u8())
+        out.push_byte((128 | ((cp >> 6) & 63)).to_u8())
+        out.push_byte((128 | (cp & 63)).to_u8())
+    }
+}
+
+priv fn decode_xml_entities(raw: [u8]) -> str {
+    let n = raw.len()
+    let has_amp = false
+    for i in 0..n {
+        if raw[i] == 38 {
+            has_amp = true
+            break
+        }
+    }
+    if !has_amp {
+        return std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => "" }
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0
+    while i < n {
+        if raw[i] == 38 { // '&'
+            let semi = i + 1
+            while semi < n && raw[semi] != 59 && semi - i < 16 {
+                semi += 1
+            }
+            if semi < n && raw[semi] == 59 {
+                let elen = semi - (i + 1)
+                let es = i + 1
+                if elen == 3 && raw[es] == 97 && raw[es + 1] == 109 && raw[es + 2] == 112 {
+                    out.push_byte(38); i = semi + 1; continue // &amp;
+                }
+                if elen == 2 && raw[es] == 108 && raw[es + 1] == 116 {
+                    out.push_byte(60); i = semi + 1; continue // &lt;
+                }
+                if elen == 2 && raw[es] == 103 && raw[es + 1] == 116 {
+                    out.push_byte(62); i = semi + 1; continue // &gt;
+                }
+                if elen == 4 && raw[es] == 113 && raw[es + 1] == 117 && raw[es + 2] == 111 && raw[es + 3] == 116 {
+                    out.push_byte(34); i = semi + 1; continue // &quot;
+                }
+                if elen == 4 && raw[es] == 97 && raw[es + 1] == 112 && raw[es + 2] == 111 && raw[es + 3] == 115 {
+                    out.push_byte(39); i = semi + 1; continue // &apos;
+                }
+                if elen >= 2 && raw[es] == 35 { // &#...;
+                    if raw[es + 1] == 120 || raw[es + 1] == 88 {
+                        let cp: u32 = 0
+                        let ok = elen >= 3
+                        for k in (es + 2)..semi {
+                            let hv = x_hex_val(raw[k])
+                            if hv == 255 { ok = false; break }
+                            cp = (cp << 4) | hv
+                        }
+                        if ok {
+                            x_push_utf8(mut out, cp)
+                            i = semi + 1
+                            continue
+                        }
+                    } else {
+                        let cp: u32 = 0
+                        let ok = true
+                        for k in (es + 1)..semi {
+                            if raw[k] < 48 || raw[k] > 57 { ok = false; break }
+                            cp = cp * 10 + (raw[k] - 48).to_u32()
+                        }
+                        if ok {
+                            x_push_utf8(mut out, cp)
+                            i = semi + 1
+                            continue
+                        }
+                    }
+                }
+            }
+        }
+        out.push_byte(raw[i])
+        i += 1
+    }
+    out.to_str() catch { std.Malformed { .. } => "" }
+}
+
+priv fn str_eq_ci_true(s: str) -> bool {
+    let b = std.bytes.of_str(s)
+    b.len() == 4
+        && x_to_lower(b[0]) == 116
+        && x_to_lower(b[1]) == 114
+        && x_to_lower(b[2]) == 117
+        && x_to_lower(b[3]) == 101
+}
+
+priv fn str_lower_ascii(s: str) -> str {
+    let b = std.bytes.of_str(s)
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for i in 0..b.len() { out.push_byte(x_to_lower(b[i])) }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+priv struct XmlDefRec {
+    def_type: str
+    def_name: str
+    has_def_name: bool
+    label: str
+    has_label: bool
+    parent_name: str
+    has_parent_name: bool
+    source_pack: str
+    source_file: str
+    xml_tag_count: u64
+    is_abstract: bool
+    may_require: str
+    has_may_require: bool
+    xml_name: str
+    has_xml_name: bool
+    classes: Vec<str>
+}
+
+priv struct XmlParseError {
+    file: str
+    error: str
+}
+
+// Strict single-pass RimWorld <Defs> XML parser.
+// Validates well-formed tag nesting so malformed XML returns an error (matching ET.ParseError).
+priv fn parse_defs_xml(
+    raw: [u8],
+    source_pack: str,
+    source_file: str,
+    mut records: Vec<XmlDefRec>,
+    mut tex_paths: Set<str>,
+    mut errors: Vec<XmlParseError>
+) {
+    let n = raw.len()
+    let pos: u64 = 0
+    // Skip UTF-8 BOM if present
+    if n >= 3 && raw[0] == 239 && raw[1] == 187 && raw[2] == 191 {
+        pos = 3
+    }
+
+    let collect_tex = is_dlc_pack(source_pack)
+    let file_recs: Vec<XmlDefRec> = []
+    let file_tex: Vec<str> = []
+    let tag_stack: Vec<str> = []
+    let root_seen = false
+    let root_is_defs = false
+    let root_closed = false
+
+    // Active Def state (when depth >= 2 and root_is_defs)
+    let in_def = false
+    let cur_def_type = ""
+    let cur_def_name = ""
+    let cur_has_def_name = false
+    let cur_label = ""
+    let cur_has_label = false
+    let cur_parent = ""
+    let cur_has_parent = false
+    let cur_abstract = false
+    let cur_may_req = ""
+    let cur_has_may_req = false
+    let cur_xml_name = ""
+    let cur_has_xml_name = false
+    let cur_tag_count: u64 = 0
+    let cur_classes_set: Set<str> = Set.new()
+    let cur_classes: Vec<str> = []
+
+    // Capture text for active leaf element (defName at depth 3, label at depth 3, texPath/class tags at any depth >= 2)
+    let capture_kind: u8 = 0 // 0=none, 1=defName, 2=label, 3=texPath, 4=classTag
+    let capture_depth: u64 = 0
+    let capture_buf = std.bytes.Bytes.new()
+
+    while pos < n {
+        if raw[pos] != 60 { // text node
+            let tstart = pos
+            while pos < n && raw[pos] != 60 {
+                pos += 1
+            }
+            if in_def && capture_kind != 0 && tag_stack.len() == capture_depth {
+                capture_buf.push_bytes(raw[tstart..pos])
+            }
+            continue
+        }
+
+        // Starts with '<'
+        if pos + 1 >= n {
+            errors.push(XmlParseError { file: source_file.clone(), error: "unexpected EOF after '<'" })
+            return
+        }
+        let next_b = raw[pos + 1]
+
+        // Comment <!-- ... -->
+        if next_b == 33 && pos + 3 < n && raw[pos + 2] == 45 && raw[pos + 3] == 45 {
+            let p = pos + 4
+            let found = false
+            while p + 2 < n {
+                if raw[p] == 45 && raw[p + 1] == 45 && raw[p + 2] == 62 {
+                    pos = p + 3
+                    found = true
+                    break
+                }
+                p += 1
+            }
+            if !found {
+                errors.push(XmlParseError { file: source_file.clone(), error: "unclosed XML comment" })
+                return
+            }
+            continue
+        }
+
+        // CDATA <![CDATA[ ... ]]>
+        if next_b == 33 && pos + 8 < n && raw[pos + 2] == 91 && raw[pos + 3] == 67 && raw[pos + 4] == 68 && raw[pos + 5] == 65 && raw[pos + 6] == 84 && raw[pos + 7] == 65 && raw[pos + 8] == 91 {
+            let cstart = pos + 9
+            let p = cstart
+            let found = false
+            while p + 2 < n {
+                if raw[p] == 93 && raw[p + 1] == 93 && raw[p + 2] == 62 {
+                    if in_def && capture_kind != 0 && tag_stack.len() == capture_depth {
+                        capture_buf.push_bytes(raw[cstart..p])
+                    }
+                    pos = p + 3
+                    found = true
+                    break
+                }
+                p += 1
+            }
+            if !found {
+                errors.push(XmlParseError { file: source_file.clone(), error: "unclosed CDATA section" })
+                return
+            }
+            continue
+        }
+
+        // Processing instruction <? ... ?>
+        if next_b == 63 {
+            let p = pos + 2
+            let found = false
+            while p + 1 < n {
+                if raw[p] == 63 && raw[p + 1] == 62 {
+                    pos = p + 2
+                    found = true
+                    break
+                }
+                p += 1
+            }
+            if !found {
+                errors.push(XmlParseError { file: source_file.clone(), error: "unclosed processing instruction" })
+                return
+            }
+            continue
+        }
+
+        // DOCTYPE / declaration <! ... >
+        if next_b == 33 {
+            let p = pos + 2
+            let found = false
+            while p < n {
+                if raw[p] == 62 {
+                    pos = p + 1
+                    found = true
+                    break
+                }
+                p += 1
+            }
+            if !found {
+                errors.push(XmlParseError { file: source_file.clone(), error: "unclosed declaration" })
+                return
+            }
+            continue
+        }
+
+        // Closing tag </name>
+        if next_b == 47 {
+            let p = pos + 2
+            let nstart = p
+            while p < n && x_is_name_char(raw[p]) { p += 1 }
+            if p == nstart {
+                errors.push(XmlParseError { file: source_file.clone(), error: "empty closing tag" })
+                return
+            }
+            let close_name = std.text.from_utf8_slice(raw[nstart..p]) catch { std.Malformed { .. } => "" }
+            while p < n && x_is_ws(raw[p]) { p += 1 }
+            if p >= n || raw[p] != 62 {
+                errors.push(XmlParseError { file: source_file.clone(), error: "unterminated closing tag" })
+                return
+            }
+            pos = p + 1
+
+            let popped = tag_stack.pop() catch {
+                NotFound { .. } => {
+                    errors.push(XmlParseError { file: source_file.clone(), error: "unexpected closing tag </${close_name}>" })
+                    return
+                }
+            }
+            if popped != close_name {
+                errors.push(XmlParseError { file: source_file.clone(), error: "mismatched tag: expected </${popped}>, got </${close_name}>" })
+                return
+            }
+
+            let new_depth = tag_stack.len()
+            if in_def && capture_kind != 0 && new_depth + 1 == capture_depth {
+                let decoded = decode_xml_entities(capture_buf.view_of())
+                let trimmed = decoded.trim()
+                if capture_kind == 1 && !cur_has_def_name {
+                    if trimmed.len() > 0 {
+                        cur_def_name = move trimmed
+                        cur_has_def_name = true
+                    }
+                } else if capture_kind == 2 && !cur_has_label {
+                    if trimmed.len() > 0 {
+                        cur_label = move trimmed
+                        cur_has_label = true
+                    }
+                } else if capture_kind == 3 {
+                    if trimmed.len() > 0 {
+                        file_tex.push(move trimmed)
+                    }
+                } else if capture_kind == 4 {
+                    if trimmed.len() > 0 && !cur_classes_set.contains(trimmed) {
+                        let _ = cur_classes_set.insert(trimmed.clone())
+                        cur_classes.push(move trimmed)
+                    }
+                }
+                capture_kind = 0
+                capture_buf.clear()
+            }
+
+            if in_def && new_depth == 1 {
+                // Finished one Def child of <Defs>
+                cur_classes.sort()
+                file_recs.push(XmlDefRec {
+                    def_type: cur_def_type.clone(),
+                    def_name: cur_def_name.clone(),
+                    has_def_name: cur_has_def_name,
+                    label: cur_label.clone(),
+                    has_label: cur_has_label,
+                    parent_name: cur_parent.clone(),
+                    has_parent_name: cur_has_parent,
+                    source_pack: source_pack.clone(),
+                    source_file: source_file.clone(),
+                    xml_tag_count: cur_tag_count,
+                    is_abstract: cur_abstract,
+                    may_require: cur_may_req.clone(),
+                    has_may_require: cur_has_may_req,
+                    xml_name: cur_xml_name.clone(),
+                    has_xml_name: cur_has_xml_name,
+                    classes: cur_classes.clone(),
+                })
+                in_def = false
+                cur_classes.clear()
+                cur_classes_set = Set.new()
+            } else if new_depth == 0 {
+                root_closed = true
+            }
+            continue
+        }
+
+        // Opening tag <name ...> or <name ... />
+        let p = pos + 1
+        if p >= n || !x_is_name_start(raw[p]) {
+            errors.push(XmlParseError { file: source_file.clone(), error: "invalid tag name start" })
+            return
+        }
+        let nstart = p
+        while p < n && x_is_name_char(raw[p]) { p += 1 }
+        let tag_name = std.text.from_utf8_slice(raw[nstart..p]) catch { std.Malformed { .. } => "" }
+
+        if root_closed {
+            errors.push(XmlParseError { file: source_file.clone(), error: "junk after root element" })
+            return
+        }
+
+        let depth_before = tag_stack.len()
+        let is_def_start = root_is_defs && depth_before == 1
+
+        let attr_name = ""
+        let attr_has_name = false
+        let attr_parent = ""
+        let attr_has_parent = false
+        let attr_abstract = false
+        let attr_may_req = ""
+        let attr_has_may_req = false
+        let attr_may_req_any = ""
+        let attr_has_may_req_any = false
+        let attr_class = ""
+        let attr_has_class = false
+
+        let self_closing = false
+        while p < n {
+            while p < n && x_is_ws(raw[p]) { p += 1 }
+            if p >= n {
+                errors.push(XmlParseError { file: source_file.clone(), error: "unterminated start tag" })
+                return
+            }
+            if raw[p] == 62 { // '>'
+                p += 1
+                break
+            }
+            if raw[p] == 47 && p + 1 < n && raw[p + 1] == 62 { // '/>'
+                self_closing = true
+                p += 2
+                break
+            }
+            // Parse attribute name="val" or name='val'
+            if !x_is_name_start(raw[p]) {
+                errors.push(XmlParseError { file: source_file.clone(), error: "invalid attribute name" })
+                return
+            }
+            let astart = p
+            while p < n && x_is_name_char(raw[p]) { p += 1 }
+            let aname = std.text.from_utf8_slice(raw[astart..p]) catch { std.Malformed { .. } => "" }
+            while p < n && x_is_ws(raw[p]) { p += 1 }
+            if p >= n || raw[p] != 61 { // '='
+                errors.push(XmlParseError { file: source_file.clone(), error: "expected '=' after attribute" })
+                return
+            }
+            p += 1
+            while p < n && x_is_ws(raw[p]) { p += 1 }
+            if p >= n || (raw[p] != 34 && raw[p] != 39) {
+                errors.push(XmlParseError { file: source_file.clone(), error: "expected quote for attribute value" })
+                return
+            }
+            let quote = raw[p]
+            p += 1
+            let vstart = p
+            while p < n && raw[p] != quote { p += 1 }
+            if p >= n {
+                errors.push(XmlParseError { file: source_file.clone(), error: "unclosed attribute quote" })
+                return
+            }
+            let vend = p
+            p += 1
+
+            if is_def_start {
+                if aname == "Name" {
+                    attr_name = decode_xml_entities(raw[vstart..vend])
+                    attr_has_name = true
+                } else if aname == "ParentName" {
+                    attr_parent = decode_xml_entities(raw[vstart..vend])
+                    attr_has_parent = true
+                } else if aname == "Abstract" {
+                    attr_abstract = str_eq_ci_true(decode_xml_entities(raw[vstart..vend]))
+                } else if aname == "MayRequire" {
+                    attr_may_req = decode_xml_entities(raw[vstart..vend])
+                    attr_has_may_req = true
+                } else if aname == "MayRequireAnyOf" {
+                    attr_may_req_any = decode_xml_entities(raw[vstart..vend])
+                    attr_has_may_req_any = true
+                } else if aname == "Class" {
+                    attr_class = decode_xml_entities(raw[vstart..vend])
+                    attr_has_class = true
+                }
+            } else if in_def && aname == "Class" {
+                attr_class = decode_xml_entities(raw[vstart..vend])
+                attr_has_class = true
+            }
+        }
+        pos = p
+
+        if !root_seen {
+            root_seen = true
+            root_is_defs = tag_name == "Defs"
+            if !self_closing {
+                tag_stack.push(move tag_name)
+            } else {
+                root_closed = true
+            }
+            continue
+        }
+
+        if is_def_start {
+            let trimmed_xn = if attr_has_name { attr_name.trim() } else { "" }
+            let mr = if attr_has_may_req && attr_may_req.len() > 0 {
+                attr_may_req
+            } else if attr_has_may_req_any && attr_may_req_any.len() > 0 {
+                attr_may_req_any
+            } else {
+                ""
+            }
+            let cls_vec: Vec<str> = []
+            let cls_set: Set<str> = Set.new()
+            if attr_has_class {
+                let ct = attr_class.trim()
+                if ct.len() > 0 {
+                    let _ = cls_set.insert(ct.clone())
+                    cls_vec.push(move ct)
+                }
+            }
+            if self_closing {
+                file_recs.push(XmlDefRec {
+                    def_type: move tag_name,
+                    def_name: "",
+                    has_def_name: false,
+                    label: "",
+                    has_label: false,
+                    parent_name: move attr_parent,
+                    has_parent_name: attr_has_parent,
+                    source_pack: source_pack.clone(),
+                    source_file: source_file.clone(),
+                    xml_tag_count: 1,
+                    is_abstract: attr_abstract,
+                    may_require: mr.clone(),
+                    has_may_require: mr.len() > 0,
+                    xml_name: trimmed_xn.clone(),
+                    has_xml_name: trimmed_xn.len() > 0,
+                    classes: move cls_vec,
+                })
+            } else {
+                in_def = true
+                cur_def_type = tag_name.clone()
+                cur_def_name = ""
+                cur_has_def_name = false
+                cur_label = ""
+                cur_has_label = false
+                cur_parent = move attr_parent
+                cur_has_parent = attr_has_parent
+                cur_abstract = attr_abstract
+                cur_may_req = mr.clone()
+                cur_has_may_req = mr.len() > 0
+                cur_xml_name = trimmed_xn.clone()
+                cur_has_xml_name = trimmed_xn.len() > 0
+                cur_tag_count = 1
+                cur_classes = move cls_vec
+                cur_classes_set = move cls_set
+                capture_kind = 0
+                capture_buf.clear()
+                tag_stack.push(move tag_name)
+            }
+        } else if in_def {
+            cur_tag_count += 1
+            if attr_has_class {
+                let ct = attr_class.trim()
+                if ct.len() > 0 && !cur_classes_set.contains(ct) {
+                    let _ = cur_classes_set.insert(ct.clone())
+                    cur_classes.push(move ct)
+                }
+            }
+            if !self_closing {
+                let child_depth = depth_before + 1
+                // Check if we should capture text of this tag
+                if depth_before == 2 && tag_name == "defName" && !cur_has_def_name {
+                    capture_kind = 1
+                    capture_depth = child_depth
+                    capture_buf.clear()
+                } else if depth_before == 2 && tag_name == "label" && !cur_has_label {
+                    capture_kind = 2
+                    capture_depth = child_depth
+                    capture_buf.clear()
+                } else if collect_tex && tag_name == "texPath" {
+                    capture_kind = 3
+                    capture_depth = child_depth
+                    capture_buf.clear()
+                } else if is_class_tag(tag_name) {
+                    capture_kind = 4
+                    capture_depth = child_depth
+                    capture_buf.clear()
+                }
+                tag_stack.push(move tag_name)
+            }
+        } else {
+            if !self_closing {
+                tag_stack.push(move tag_name)
+            }
+        }
+    }
+
+    if !root_seen || tag_stack.len() > 0 {
+        errors.push(XmlParseError { file: source_file.clone(), error: "unclosed XML element at EOF" })
+        return
+    }
+
+    if root_is_defs {
+        for i in 0..file_recs.len() {
+            records.push(file_recs[i].clone())
+        }
+        for i in 0..file_tex.len() {
+            let _ = tex_paths.insert(file_tex[i].clone())
+        }
+    }
+}
+
+@derive(std.Json)
+pub struct WorkItem {
+    pub path: str
+    pub pack: str
+}
+
+@derive(std.Json)
+pub struct BuildIndexRequest {
+    pub schema: u64
+    pub game_root: str
+    pub game_version: Option<str>
+    pub mods_config_resolved: bool
+    pub warnings_json: str
+    pub output_tmp: str
+    pub work: Vec<WorkItem>
+}
+
+priv fn push_jstr(mut out: std.bytes.Bytes, s: str) {
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions { escape_del: false, escape_non_ascii: false })
+}
+
+pub fn build_index_native(req_bytes: [u8]) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.json.Bad, std.sys.IoError, std.Malformed } {
+    let req_str = std.text.from_utf8_slice(req_bytes)?
+    let req = std.json.decode<BuildIndexRequest>(req_str)?
+
+    let records: Vec<XmlDefRec> = []
+    let errors: Vec<XmlParseError> = []
+    let tex_set: Set<str> = Set.new()
+
+    for i in 0..req.work.len() {
+        let item = req.work[i]
+        let file_res: Option<Vec<u8>> = try std.sys.Fs.read(item.path)
+        match file_res {
+            .Some(raw) => {
+                parse_defs_xml(raw.view_of(), item.pack, item.path, mut records, mut tex_set, mut errors)
+            }
+            .None => {
+                errors.push(XmlParseError { file: item.path.clone(), error: "could not read XML file" })
+            }
+        }
+    }
+
+    // Collect core StatDefs and DLC-only StatDefs
+    let core_stats: Set<str> = Set.new()
+    for i in 0..records.len() {
+        let r = records[i]
+        if r.def_type == "StatDef" && r.has_def_name && r.source_pack == "Core" {
+            let _ = core_stats.insert(str_lower_ascii(r.def_name))
+        }
+    }
+    let dlc_stats: Map<str, str> = Map.new()
+    for i in 0..records.len() {
+        let r = records[i]
+        if r.def_type == "StatDef" && r.has_def_name && is_dlc_only_pack(r.source_pack) {
+            if !core_stats.contains(str_lower_ascii(r.def_name)) {
+                dlc_stats.insert(r.def_name.clone(), r.source_pack.clone())
+            }
+        }
+    }
+
+    let sorted_tex: Vec<str> = []
+    let tex_items = tex_set.items_view()
+    for i in 0..tex_items.len() {
+        sorted_tex.push(tex_items[i].clone())
+    }
+    sorted_tex.sort()
+
+    // Stream compact defs-index.json directly into a Bytes buffer
+    let out = std.bytes.Bytes.with_capacity(records.len() * 220 + 2048)
+    out.push_str("{\"schema\":")
+    out.push_u64(req.schema)
+    out.push_str(",\"game_root\":")
+    push_jstr(mut out, req.game_root)
+    out.push_str(",\"game_version\":")
+    if req.game_version is .Some(gv) {
+        push_jstr(mut out, gv)
+    } else {
+        out.push_str("null")
+    }
+    out.push_str(",\"mods_config_resolved\":")
+    out.push_str(if req.mods_config_resolved { "true" } else { "false" })
+    out.push_str(",\"record_count\":")
+    out.push_u64(records.len())
+    out.push_str(",\"errors\":[")
+    for i in 0..errors.len() {
+        if i > 0 { out.push_byte(44) }
+        out.push_str("{\"file\":")
+        push_jstr(mut out, errors[i].file)
+        out.push_str(",\"error\":")
+        push_jstr(mut out, errors[i].error)
+        out.push_byte(125)
+    }
+    out.push_str("],\"warnings\":")
+    out.push_str(req.warnings_json)
+    out.push_str(",\"tex_paths\":[")
+    for i in 0..sorted_tex.len() {
+        if i > 0 { out.push_byte(44) }
+        push_jstr(mut out, sorted_tex[i])
+    }
+    out.push_str("],\"dlc_stats\":{")
+    let first_ds = true
+    dlc_stats.for_each { k, v =>
+        if !first_ds { out.push_byte(44) }
+        first_ds = false
+        push_jstr(mut out, k)
+        out.push_byte(58)
+        push_jstr(mut out, v)
+    }
+    out.push_str("},\"records\":[")
+    for i in 0..records.len() {
+        if i > 0 { out.push_byte(44) }
+        let r = records[i]
+        out.push_str("{\"def_type\":")
+        push_jstr(mut out, r.def_type)
+        out.push_str(",\"def_name\":")
+        if r.has_def_name { push_jstr(mut out, r.def_name) } else { out.push_str("null") }
+        out.push_str(",\"label\":")
+        if r.has_label { push_jstr(mut out, r.label) } else { out.push_str("null") }
+        out.push_str(",\"parent_name\":")
+        if r.has_parent_name { push_jstr(mut out, r.parent_name) } else { out.push_str("null") }
+        out.push_str(",\"source_pack\":")
+        push_jstr(mut out, r.source_pack)
+        out.push_str(",\"source_file\":")
+        push_jstr(mut out, r.source_file)
+        out.push_str(",\"xml_tag_count\":")
+        out.push_u64(r.xml_tag_count)
+        out.push_str(",\"abstract\":")
+        out.push_str(if r.is_abstract { "true" } else { "false" })
+        out.push_str(",\"may_require\":")
+        if r.has_may_require { push_jstr(mut out, r.may_require) } else { out.push_str("null") }
+        if r.has_xml_name {
+            out.push_str(",\"xml_name\":")
+            push_jstr(mut out, r.xml_name)
+        }
+        if r.classes.len() > 0 {
+            out.push_str(",\"classes\":[")
+            for k in 0..r.classes.len() {
+                if k > 0 { out.push_byte(44) }
+                push_jstr(mut out, r.classes[k])
+            }
+            out.push_byte(93)
+        }
+        out.push_byte(125)
+    }
+    out.push_str("]}\n")
+
+    let file_bytes = std.bytes.Bytes.into_vec(move out)
+    std.sys.Fs.write(req.output_tmp, file_bytes)?
+
+    let summary = std.bytes.Bytes.with_capacity(64)
+    summary.push_str("{\"records\":")
+    summary.push_u64(records.len())
+    summary.push_str(",\"parse_errors\":")
+    summary.push_u64(errors.len())
+    summary.push_byte(125)
+    summary
+}

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased - 2026-12-28
+
+Optional native Blood (`cdylib`) acceleration for RimWorldForge's three hottest paths, with automatic pure-Python fallback.
+
+- **Blood native engine (`native/rwforge_native/`)**: ported three CPU-bound subsystems to a single Blood `cdylib` loaded via stdlib `ctypes` (`src/rwforge/native.py`, zero new Python dependencies; build with `python scripts/build_native.py`, disable with `RWFORGE_NO_NATIVE=1`):
+  - **Def XML indexer (`xml_indexer.blood`)**: strict single-pass XML parser + direct compact JSON writer speeds up `build_index` ~12.9x (820 ms → 64 ms on 120 XML files / 9,600 Defs).
+  - **Def search engine (`search_engine.blood`)**: native streaming JSON loader + interned `u32` inverted token/subtoken/CamelCase postings behind a `std.hot` handle speeds up cold load+search ~6.8x (386 ms → 57 ms) and warm search ~7.8x (354 ms → 46 ms for 24 queries).
+  - **Log analyzer (`log_engine.blood`)**: single-pass byte scanner, Harmony demangler, storm deduper, and PII redactor speeds up `analyze_log` ~8.3x (232 ms → 28 ms on 80k-line / 4 MB logs).
+- **Tests**: added native Blood tests (`native/rwforge_native/src/lib_tests.blood`) and Python-vs-Blood parity & invariant tests in `tests/test_properties.py`.
+
 ## Unreleased - 2026-12-12
 
 MCP performance, token-cost reduction, and real-world RimWorld modding fixes.

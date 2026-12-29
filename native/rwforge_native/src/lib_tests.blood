@@ -1,0 +1,72 @@
+// Native Blood unit and invariant tests for rwforge_native.
+
+test "classify_kinds matches core RimWorld error families" {
+    let k1 = classify_kinds("XML error: Could not resolve cross-reference to Verse.ThingDef")
+    assert(k1.contains("cross_reference"))
+    assert(k1.contains("xml"))
+
+    let k2 = classify_kinds("NullReferenceException: boom at (wrapper dynamic-method) Verse.A:Verse.A.Tick_Patch2 ()")
+    assert(k2.contains("exception"))
+    assert(k2.contains("harmony_wrapper"))
+
+    let k3 = classify_kinds("Normal info line: loaded 120 defs in 4ms")
+    assert(k3.len() == 0)
+}
+
+test "demangle_methods and storm_signature normalize dynamic wrappers and numbers" {
+    let a = "[Ref A1B2] (wrapper dynamic-method) MonoMod:Verse.Thing.Tick_Patch1 failed at 0xFF01 step 42"
+    let b = "[Ref C3D4] (wrapper dynamic-method) MonoMod:Verse.Thing.Tick_Patch9 failed at 0x1234 step 999"
+    let m = demangle_methods(a)
+    assert(m.len() == 1)
+    assert(m[0] == "Verse.Thing.Tick")
+    assert(storm_signature(a) == storm_signature(b))
+}
+
+test "redact_text strips paths, steamids, ips, and emails" {
+    let raw = "err C:\\Users\\Alice\\RimWorld /home/bob/rw 76561198012345678 192.168.1.42 alice@example.org"
+    let out = redact_text(raw, "C:\\Users\\Alice")
+    assert(!out.contains("Alice"))
+    assert(!out.contains("bob"))
+    assert(!out.contains("76561198012345678"))
+    assert(!out.contains("192.168.1.42"))
+    assert(!out.contains("alice@example.org"))
+    assert(out.contains("%USERPROFILE%"))
+    assert(out.contains("$$HOME"))
+    assert(out.contains("<steamid>"))
+    assert(out.contains("<ip>"))
+    assert(out.contains("<email>"))
+}
+
+test "build_index_native and search_native_index round-trip with MemFs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/Core/Defs") catch { _ => assert(false) }
+        let xml = "<?xml version=\"1.0\"?>\n<Defs><!-- comment --><ThingDef Name=\"BaseGun\" Abstract=\"True\"><defName>Gun_Plasma</defName><label>plasma &amp; beam</label><thingClass>Verse.ThingWithComps</thingClass><graphicData><texPath>Things/Plasma</texPath></graphicData></ThingDef></Defs>"
+        std.sys.write_text("/Core/Defs/Guns.xml", xml) catch { _ => assert(false) }
+
+        let req = "{\"schema\":2,\"game_root\":\"/\",\"game_version\":\"1.6\",\"mods_config_resolved\":true,\"warnings_json\":\"[]\",\"output_tmp\":\"/index.json\",\"work\":[{\"path\":\"/Core/Defs/Guns.xml\",\"pack\":\"Core\"}]}"
+        let summary_b = build_index_native(std.bytes.of_str(req)) catch { _ => { assert(false); std.bytes.Bytes.new() } }
+        let summary = summary_b.to_str() catch { _ => "err" }
+        assert(summary.contains("\"records\":1"))
+        assert(summary.contains("\"parse_errors\":0"))
+
+        let idx = open_index_from_path(std.bytes.of_str("/index.json")) catch { _ => { assert(false); return } }
+        let sreq = "{\"query\":\"plasma\",\"def_type\":\"\",\"source_pack\":\"\",\"limit\":10,\"compact\":true}"
+        let sres_b = search_native_index(idx, std.bytes.of_str(sreq)) catch { _ => { assert(false); std.bytes.Bytes.new() } }
+        let sres = sres_b.to_str() catch { _ => "err" }
+        assert(sres.contains("\"total\":1"))
+        assert(sres.contains("\"def_name\":\"Gun_Plasma\""))
+        assert(sres.contains("\"xml_name\":\"BaseGun\""))
+    }
+}
+
+test "build_index_native rejects malformed XML" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/Core/Defs") catch { _ => assert(false) }
+        std.sys.write_text("/Core/Defs/Bad.xml", "<Defs><ThingDef><defName>Broken</Defs>") catch { _ => assert(false) }
+        let req = "{\"schema\":2,\"game_root\":\"/\",\"game_version\":\"1.6\",\"mods_config_resolved\":true,\"warnings_json\":\"[]\",\"output_tmp\":\"/bad.json\",\"work\":[{\"path\":\"/Core/Defs/Bad.xml\",\"pack\":\"Core\"}]}"
+        let summary_b = build_index_native(std.bytes.of_str(req)) catch { _ => { assert(false); std.bytes.Bytes.new() } }
+        let summary = summary_b.to_str() catch { _ => "err" }
+        assert(summary.contains("\"records\":0"))
+        assert(summary.contains("\"parse_errors\":1"))
+    }
+}

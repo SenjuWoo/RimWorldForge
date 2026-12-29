@@ -138,13 +138,44 @@ class _CachedIndex:
 
 
 _INDEX_CACHE: dict[str, _CachedIndex] = {}
+_NATIVE_INDEX_CACHE: dict[str, tuple[int, int, int]] = {}
 _XML_FILE_CACHE: dict[str, tuple[int, int, dict[tuple[str, str], str], dict[str, str], dict[str, str]]] = {}
 
 
 def clear_index_cache() -> None:
     """Clear in-memory index and XML caches (useful in tests)."""
+    from .native import close_native_index
+
     _INDEX_CACHE.clear()
+    for _, _, handle in _NATIVE_INDEX_CACHE.values():
+        close_native_index(handle)
+    _NATIVE_INDEX_CACHE.clear()
     _XML_FILE_CACHE.clear()
+
+
+def _get_native_index_handle(path: Path | None = None) -> int | None:
+    from .native import close_native_index, open_native_index
+
+    target = _resolve_index_path(path)
+    if not target.is_file():
+        raise FileNotFoundError(f"Def index not found: {target}. Run `rwforge index` first.")
+    st = target.stat()
+    key = str(target.resolve())
+    cached = _NATIVE_INDEX_CACHE.get(key)
+    if cached is not None and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+        return cached[2]
+    if cached is not None:
+        close_native_index(cached[2])
+        _NATIVE_INDEX_CACHE.pop(key, None)
+    handle = open_native_index(target)
+    if handle is None:
+        return None
+    if len(_NATIVE_INDEX_CACHE) >= _MAX_INDEX_CACHE:
+        old_key = next(iter(_NATIVE_INDEX_CACHE))
+        _, _, old_handle = _NATIVE_INDEX_CACHE.pop(old_key)
+        close_native_index(old_handle)
+    _NATIVE_INDEX_CACHE[key] = (st.st_mtime_ns, st.st_size, handle)
+    return handle
 
 
 def default_index_path() -> Path:
@@ -419,6 +450,54 @@ def build_index(
                 for path in _iter_xml_files(defs_dir):
                     work.append((path, pack_name))
 
+    destination = output or (ensure_dir(state_root() / "indexes") / _DEFAULT_INDEX_NAME)
+    ensure_dir(destination.parent)
+
+    from .native import call_json, close_native_index, get_native_lib
+
+    if get_native_lib() is not None:
+        fd, tmp_name = tempfile.mkstemp(prefix=".defs-index-", suffix=".tmp", dir=str(destination.parent))
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            native_summary = call_json(
+                "rwforge_build_index",
+                {
+                    "schema": INDEX_SCHEMA,
+                    "game_root": str(game_root),
+                    "game_version": version,
+                    "mods_config_resolved": ids is not None,
+                    "warnings_json": json.dumps(warnings, ensure_ascii=False, separators=(",", ":")),
+                    "output_tmp": str(tmp_path),
+                    "work": [{"path": str(p), "pack": pk} for p, pk in work],
+                },
+            )
+            if native_summary is not None:
+                os.replace(tmp_path, destination)
+                key = str(destination.resolve())
+                _INDEX_CACHE.pop(key, None)
+                old_native = _NATIVE_INDEX_CACHE.pop(key, None)
+                if old_native is not None:
+                    close_native_index(old_native[2])
+                return {
+                    "ok": True,
+                    "index": str(destination),
+                    "records": int(native_summary["records"]),
+                    "parse_errors": int(native_summary["parse_errors"]),
+                    "warnings": len(warnings),
+                    "game_version": version,
+                }
+        except Exception:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
     records: list[DefRecord] = []
     errors: list[dict[str, str]] = []
     all_tex: set[str] = set()
@@ -523,6 +602,14 @@ def search_index_with_total(
     source_pack: str | None = None,
     compact: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
+    from .native import search_native_index
+
+    handle = _get_native_index_handle(index_path)
+    if handle is not None:
+        native_out = search_native_index(handle, query, def_type, source_pack, limit, compact)
+        if native_out is not None:
+            return native_out
+
     cached = _get_cached_index(index_path)
     subqueries = [part.strip().lower() for part in query.split("|") if part.strip()]
     if not subqueries:
