@@ -184,9 +184,13 @@ priv fn after_declaration(raw: [u8], from: u64) -> u64 fails { std.Malformed } {
         || d == "<?xml version=\"1.0\"?>"
         || d == "<?xml version=\"1.0\" ?>"
     // Folding case and quotes must not excuse <?XML or version="1.0'.
-    let quotes: u64 = 0
-    for i in from..end { if raw[i] == 34 { quotes += 1 } }
-    if !known || quotes % 2 != 0 || !at_bytes(raw, from, b"<?xml version=") { fail std.Malformed { at: from } }
+    let double = false
+    let single = false
+    for i in from..end {
+        if raw[i] == 34 { double = true }
+        if raw[i] == 39 { single = true }
+    }
+    if !known || (double && single) || !at_bytes(raw, from, b"<?xml version=") { fail std.Malformed { at: from } }
     let enc = from + 20
     if d.len() > 30 && !at_bytes(raw, enc, b"encoding=") { fail std.Malformed { at: from } }
     end + 1

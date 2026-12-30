@@ -6,6 +6,7 @@ import math
 import os
 import re
 import tempfile
+import threading
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
@@ -152,6 +153,7 @@ class _CachedIndex:
 
 _INDEX_CACHE: dict[str, _CachedIndex] = {}
 _NATIVE_INDEX_CACHE: dict[str, tuple[int, int, int]] = {}
+_NATIVE_INDEX_LOCK = threading.Lock()  # a handle must not be closed while another thread searches it
 _XML_FILE_CACHE: dict[str, tuple[int, int, dict[tuple[str, str], str], dict[str, str], dict[str, str]]] = {}
 
 
@@ -160,14 +162,19 @@ def clear_index_cache() -> None:
     from .native import close_native_index
 
     _INDEX_CACHE.clear()
-    for _, _, handle in _NATIVE_INDEX_CACHE.values():
-        close_native_index(handle)
-    _NATIVE_INDEX_CACHE.clear()
+    with _NATIVE_INDEX_LOCK:
+        for _, _, handle in _NATIVE_INDEX_CACHE.values():
+            close_native_index(handle)
+        _NATIVE_INDEX_CACHE.clear()
     _XML_FILE_CACHE.clear()
 
 
 def _get_native_index_handle(path: Path | None = None) -> int | None:
-    from .native import close_native_index, open_native_index
+    """Blood handle for an index this code wrote. Any other or damaged index is left to Python's JSON parser."""
+    from .native import close_native_index, get_native_lib, open_native_index
+
+    if get_native_lib() is None:
+        return None
 
     target = _resolve_index_path(path)
     if not target.is_file():
@@ -180,7 +187,7 @@ def _get_native_index_handle(path: Path | None = None) -> int | None:
     if cached is not None:
         close_native_index(cached[2])
         _NATIVE_INDEX_CACHE.pop(key, None)
-    handle = open_native_index(target)
+    handle = open_native_index(target) if _sealed_body(target) is not None else None
     if handle is None:
         return None
     if len(_NATIVE_INDEX_CACHE) >= _MAX_INDEX_CACHE:
@@ -456,6 +463,15 @@ def _seal(body: bytes) -> str:
     return hashlib.sha256(code + body).hexdigest()
 
 
+def _sealed_body(index: Path) -> bytes | None:
+    """The index text without its seal, or None when missing, damaged or written by other code."""
+    try:
+        body, _, tail = index.read_bytes().rpartition(_SEAL_KEY)
+    except OSError:
+        return None
+    return body if tail == f'"{_seal(body)}"}}\n'.encode() else None
+
+
 def _file_stamp(path: Path) -> list[int] | None:
     try:
         st = path.stat()
@@ -469,11 +485,8 @@ def _reusable_files(index: Path) -> dict[tuple[str, str], tuple[list[int], list[
 
     A missing, older or damaged index has no matching seal and returns {}: a full build.
     """
-    try:
-        body, _, tail = index.read_bytes().rpartition(_SEAL_KEY)
-        if tail != f'"{_seal(body)}"}}\n'.encode():
-            return {}
-    except OSError:
+    body = _sealed_body(index)
+    if body is None:
         return {}
     data = json.loads(body + b"}")
     reusable: dict[tuple[str, str], tuple[list[int], list[dict[str, Any]], list[str]]] = {}
@@ -651,11 +664,15 @@ def search_index_with_total(
         and (source_pack is None or source_pack.isascii())
     )
     if ascii_query:
-        handle = _get_native_index_handle(index_path)
-        if handle is not None:
-            native_out = search_native_index(handle, query, def_type, source_pack, limit, compact)
-            if native_out is not None:
-                return native_out
+        with _NATIVE_INDEX_LOCK:
+            handle = _get_native_index_handle(index_path)
+            native_out = None
+            if handle is not None:
+                # Strip here: Blood's trim() keeps some control characters that Python's strip() removes.
+                parts = "|".join(part.strip() for part in query.split("|"))
+                native_out = search_native_index(handle, parts, (def_type or "").strip(), (source_pack or "").strip(), limit, compact)
+        if native_out is not None:
+            return native_out
 
     cached = _get_cached_index(index_path)
     subqueries = [part.strip().lower() for part in query.split("|") if part.strip()]

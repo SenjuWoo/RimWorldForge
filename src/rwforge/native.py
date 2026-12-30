@@ -154,10 +154,9 @@ def open_native_index(path: Path) -> int | None:
 def close_native_index(handle: int) -> None:
     if handle <= 0:
         return
-    lib = get_native_lib()
-    if lib is None or not hasattr(lib, "rwforge_index_close"):
-        return
-    lib.rwforge_index_close(handle)
+    # The library that opened it, even if RWFORGE_NO_NATIVE has been set since.
+    if _LIB is not None:
+        _LIB.rwforge_index_close(handle)
 
 
 def search_native_index(

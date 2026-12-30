@@ -388,6 +388,7 @@ pub fn open_index_from_path(path_bytes: [u8]) -> NativeIndex needs { std.sys.Fs 
                     let raw_obj = std.text.from_utf8_slice(b[obj_start..obj_end]) catch { std.Malformed { .. } => "{}" }
                     let r_cls = r_cls_buf.to_str() catch { std.Malformed { .. } => "" }
                     let rec_idx = raw_records.len().to_u32()
+                    require_ascii(std.bytes.of_str("$r_dn$r_xn$r_lb$r_dt$r_sp$r_cls").view_of())?
 
                     let rtoks: Vec<u32> = []
                     tokenize_record_field(r_dn, mut token_to_id, mut postings, mut rtoks)
