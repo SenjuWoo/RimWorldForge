@@ -90,9 +90,9 @@ def _bind_signatures(lib: ctypes.CDLL) -> None:
         lib.rwforge_index_search.argtypes = [c_u64, ctypes.c_char_p, c_sz, ctypes.c_char_p, c_sz, c_u64_p]
         lib.rwforge_index_search.restype = c_u64
 
-    if hasattr(lib, "rwforge_build_index"):
-        lib.rwforge_build_index.argtypes = [ctypes.c_char_p, c_sz, ctypes.c_char_p, c_sz, c_u64_p]
-        lib.rwforge_build_index.restype = c_u64
+    if hasattr(lib, "rwforge_parse_defs"):
+        lib.rwforge_parse_defs.argtypes = [ctypes.c_char_p, c_sz, ctypes.c_char_p, c_sz, c_u64_p]
+        lib.rwforge_parse_defs.restype = c_u64
 
 
 def _finish_buf(lib: ctypes.CDLL, handle: int, out_len: int) -> bytes | None:
@@ -122,6 +122,13 @@ def call_json(fn_name: str, payload: dict[str, Any]) -> dict[str, Any] | None:
     if raw is None:
         return None
     return json.loads(raw.decode("utf-8"))
+
+
+def parse_defs(work: list[tuple[Path, str]]) -> list[Any] | None:
+    """`[records, tex paths]` per Def file, None for a file Python must read, or None without the engine."""
+    if not work:
+        return None
+    return call_json("rwforge_parse_defs", {"work": [{"path": str(path), "pack": pack} for path, pack in work]})  # type: ignore[return-value]
 
 
 def native_version() -> str | None:

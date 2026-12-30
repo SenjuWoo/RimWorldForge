@@ -854,7 +854,7 @@ pub fn search_native_index(idx: NativeIndex, req_bytes: [u8]) -> std.bytes.Bytes
         } else {
             let na = idx.sort_name[a.idx.to_u64()]
             let nb = idx.sort_name[b.idx.to_u64()]
-            if na < nb { .Less } else if na > nb { .Greater } else { .Equal }
+            if na < nb { .Less } else if na > nb { .Greater } else if a.idx < b.idx { .Less } else if a.idx > b.idx { .Greater } else { .Equal }
         }
     }
 

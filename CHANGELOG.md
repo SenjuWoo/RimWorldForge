@@ -2,19 +2,19 @@
 
 ## Unreleased - 2026-12-28
 
-Optional native Blood (`cdylib`) acceleration for RimWorldForge's three hottest paths, with automatic pure-Python fallback.
+Optional native engine written in Blood for the three slowest paths. Python stays the default and the reference.
 
-- **Blood native engine (`native/rwforge_native/`)**: ported three CPU-bound subsystems to a single Blood `cdylib` loaded via stdlib `ctypes` (`src/rwforge/native.py`, zero new Python dependencies; build with `python scripts/build_native.py`, disable with `RWFORGE_NO_NATIVE=1`):
-  - **Def XML indexer (`xml_indexer.blood`)**: strict single-pass XML parser + direct compact JSON writer speeds up `build_index` ~12.9x (820 ms → 64 ms on 120 XML files / 9,600 Defs).
-  - **Def search engine (`search_engine.blood`)**: native streaming JSON loader + interned `u32` inverted token/subtoken/CamelCase postings behind a `std.hot` handle speeds up cold load+search ~6.8x (386 ms → 57 ms) and warm search ~7.8x (354 ms → 46 ms for 24 queries).
-  - **Log analyzer (`log_engine.blood`)**: single-pass byte scanner, Harmony demangler, storm deduper, and PII redactor speeds up `analyze_log` ~8.3x (232 ms → 28 ms on 80k-line / 4 MB logs).
-- **Tests**: added native Blood tests (`native/rwforge_native/src/lib_tests.blood`) and Python-vs-Blood parity & invariant tests in `tests/test_properties.py`.
+- **Build it** with `python scripts/build_native.py` (needs the Blood compiler). Without the library, or with `RWFORGE_NO_NATIVE=1`, everything runs in Python as before. No new Python dependency.
+- **Indexing**: Blood parses the Def files that changed since the last index, on all cores. It hands back any file that is broken or unusual, and Python reads that one. On a real install (2,563 files, 21,444 Defs) a full index takes about 1.15 s instead of 1.63 s. Re-indexing with no changes takes 0.58 s either way, because that time is not spent parsing.
+- **Search**: about 5x faster per query, with the same results in the same order. Equal scores now keep index order in both engines.
+- **Log analysis**: Blood reads plain-ASCII logs. A log with any other text goes to Python, whose redaction understands it.
 
 ## Unreleased - 2026-12-12
 
 MCP performance, token-cost reduction, and real-world RimWorld modding fixes.
 
 - **Indexer (`schema: 2`)**: stat-validated in-memory index and XML caches, inverted token + subtoken + CamelCase postings, parallel XML parsing, atomic index replacement, and compact index JSON cut `rw_def_search` (~124x), `rw_def_inspect` (~188x), and `rw_index` (~4.8x). Indexes abstract `Name=` attributes (fixing `parent_chain` for abstract bases), class/worker tags (`thingClass`, `workerClass`, `compClass`, `Class=`), Core/DLC `texPath`s, and DLC-only `StatDef`s.
+- **Incremental index**: `rwforge index` and `rw_index` reuse the parsed records of Def files whose size and timestamps have not changed since the last index. The file list, load folders and mod list are still worked out fresh each time, and a missing, older or damaged index means a full build. Search tables are now built on the first search, so the first inspect or validate is quicker. Several processes can index at once on Windows without a "permission denied" failure.
 - **MCP server**: compact JSON output (`separators=(",",":")`), tighter 12-tool schemas, strict schema-driven argument validation, batch `rw_def_inspect` (`def_names` up to 25) with `def_type` disambiguation and `max_xml_chars`, `|` OR queries and `source_pack` filter on `rw_def_search`, grouped compact warnings on `rw_validate` (-98.2% wire size), optional `log` + `phase`/`kind`/`query`/`since` marker filters on `rw_log_analyze`, and `forge_version` + index staleness in `rw_doctor`.
 - **Validator**: scoped duplicate checks to `(def_type, defName)` (fixing false errors on animal ThingDef+PawnKindDef pairs), kept `syntax_valid` strictly about XML syntax, gated `references_valid` on a usable non-stale index matching the target version, recognized `Graphic_Random` texture folders and Core/DLC `texPath`s, added read-only in-place live mod folder validation (honoring `LoadFolders.xml` and never writing outside `forge.json` workspaces), added `reference.dlc_unguarded` and `patch.target_missing` warnings.
 - **Log analyzer & mods**: C-accelerated pre-filter and `Counter` cut 50k-line log analysis ~15x; honored `context`, fixed `duplicate_lines_collapsed`, `truncated`, bare `\r` line alignment, alternating-error counting, and post-redaction storm signatures/notes; fixed `"AlienRace.dll"` assembly marker leading-space bug and deduplicated Steam library discovery.

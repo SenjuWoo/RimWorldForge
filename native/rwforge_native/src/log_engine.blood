@@ -1048,12 +1048,21 @@ priv fn basename_of(p: str) -> str {
     p.clone()
 }
 
+// This engine knows ASCII only: case folding, word boundaries and strip() differ beyond it, and a
+// missed boundary could leave an e-mail address unredacted. Such a log is Python's to read.
+priv fn require_ascii(b: [u8]) fails { std.Malformed } {
+    for i in 0..b.len() {
+        if b[i] >= 128 || (b[i] >= 28 && b[i] <= 31) { fail std.Malformed { at: i } }
+    }
+}
+
 pub fn analyze_log_json(req_bytes: [u8]) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.json.Bad, std.sys.IoError, std.Malformed } {
     let req_str = std.text.from_utf8_slice(req_bytes)?
     let req = std.json.decode<AnalyzeLogRequest>(req_str)?
 
     let raw_player = std.sys.Fs.read(req.path)?
     let pview = raw_player.view_of()
+    require_ascii(pview)?
 
     // Handle `since` marker
     let start_off: u64 = 0
@@ -1076,6 +1085,7 @@ pub fn analyze_log_json(req_bytes: [u8]) -> std.bytes.Bytes needs { std.sys.Fs }
         }
     }
 
+    require_ascii(std.bytes.of_str(req.query).view_of())?
     let q_trim = req.query.trim()
     let q_low_bytes = std.bytes.Bytes.with_capacity(q_trim.len())
     let qb = std.bytes.of_str(q_trim)
@@ -1102,6 +1112,7 @@ pub fn analyze_log_json(req_bytes: [u8]) -> std.bytes.Bytes needs { std.sys.Fs }
 
     if has_harmony {
         let raw_h = std.sys.Fs.read(req.harmony_path)?
+        require_ascii(raw_h.view_of())?
         let h_source = basename_of(req.harmony_path)
         let hres = scan_single_log(
             raw_h.view_of(), 0, 0, h_source,
