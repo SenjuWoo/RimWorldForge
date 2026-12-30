@@ -640,31 +640,8 @@ priv fn fnv1a_slice(b: [u8], start: u64, end: u64) -> u64 {
 }
 
 priv fn bytes_slice_to_str(b: [u8], start: u64, end: u64) -> str {
-    if start >= end {
-        return ""
-    }
-    let sub = std.bytes.Bytes.with_capacity(end - start)
-    for i in start..end {
-        sub.push_byte(b[i])
-    }
-    sub.to_str() catch {
-        std.Malformed { .. } => {
-            // Lossy UTF-8 replacement
-            let clean = std.bytes.Bytes.with_capacity(end - start)
-            let i = start
-            while i < end {
-                let c = b[i]
-                if c < 128 {
-                    clean.push_byte(c)
-                    i += 1
-                } else {
-                    clean.push_str("\u{FFFD}")
-                    i += 1
-                }
-            }
-            clean.to_str() catch { std.Malformed { .. } => "" }
-        }
-    }
+    if start >= end { return "" }
+    std.text.from_utf8_slice(b[start..end]) catch { std.Malformed { .. } => "" }
 }
 
 @derive(std.Json)
@@ -1048,8 +1025,8 @@ priv fn basename_of(p: str) -> str {
     p.clone()
 }
 
-// This engine knows ASCII only: case folding, word boundaries and strip() differ beyond it, and a
-// missed boundary could leave an e-mail address unredacted. Such a log is Python's to read.
+// The log and search engines know ASCII only: case folding, word boundaries and strip() differ beyond it, and a
+// missed boundary could leave an e-mail address unredacted. Such input is Python's to read.
 priv fn require_ascii(b: [u8]) fails { std.Malformed } {
     for i in 0..b.len() {
         if b[i] >= 128 || (b[i] >= 28 && b[i] <= 31) { fail std.Malformed { at: i } }
@@ -1057,6 +1034,7 @@ priv fn require_ascii(b: [u8]) fails { std.Malformed } {
 }
 
 pub fn analyze_log_json(req_bytes: [u8]) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.json.Bad, std.sys.IoError, std.Malformed } {
+    require_ascii(req_bytes)? // the path and the `since` marker are echoed, redacted, in the notes
     let req_str = std.text.from_utf8_slice(req_bytes)?
     let req = std.json.decode<AnalyzeLogRequest>(req_str)?
 
@@ -1085,7 +1063,6 @@ pub fn analyze_log_json(req_bytes: [u8]) -> std.bytes.Bytes needs { std.sys.Fs }
         }
     }
 
-    require_ascii(std.bytes.of_str(req.query).view_of())?
     let q_trim = req.query.trim()
     let q_low_bytes = std.bytes.Bytes.with_capacity(q_trim.len())
     let qb = std.bytes.of_str(q_trim)

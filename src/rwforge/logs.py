@@ -316,7 +316,7 @@ def analyze_log(
             "redact": bool(redact),
             "phase": phase or "",
             "kind": kind or "",
-            "query": query or "",
+            "query": (query or "").strip(),
             "include_context": bool(include_context),
             "since": str(since) if since else "",
             "userprofile": (os.environ.get("USERPROFILE") or str(Path.home())) if redact else "",
