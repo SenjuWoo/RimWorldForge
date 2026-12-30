@@ -5,7 +5,7 @@ tasks are finished; this file says whether the result is good. Re-assess after
 every release or any change that touches what is scored here.
 
 Version: 0.6.1
-Commit: db257fb39d0f
+Commit: d0f14692271f
 Date: 2026-12-29
 Assessor: claude-opus-5-6. No RimWorld install exists on this PC.
 Verdict: usable-with-gaps
